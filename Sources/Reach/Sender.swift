@@ -380,6 +380,7 @@ final class Sender {
     private static func captureCursor(_ anchor: inout CGPoint) {
         anchor = CGEvent(source: nil)?.location ?? .zero
         CGAssociateMouseAndMouseCursorPosition(0)
+        SystemShortcuts.suspend()
     }
 
     /// Detaching the cursor is only guaranteed for the frontmost app, and Reach lives in
@@ -393,6 +394,7 @@ final class Sender {
 
     private static func releaseCursor() {
         CGAssociateMouseAndMouseCursorPosition(1)
+        SystemShortcuts.restore()
     }
 
     private static func play(_ sound: String) {
