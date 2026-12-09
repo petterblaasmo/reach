@@ -51,8 +51,10 @@ preferences on each Mac.
 
 ## Limits
 
-- Pinch, rotate, swipe between Spaces and other gestures aren't forwarded (scrolling is).
+- Trackpad gestures (pinch, rotate, smart zoom, swipes) are replayed as raw events, so
+  both Macs need the same major macOS version.
 - Media keys (volume, brightness) still act on your own Mac.
 - While a password field is focused on *your* Mac, macOS hides keystrokes from Reach.
   Click somewhere else first.
-- Rebuilding with ad-hoc signing resets the permissions; see `scripts/bundle.sh`.
+- Rebuilding with ad-hoc signing resets the permissions. Build with
+  `SIGN_IDENTITY="Developer ID Application: …" ./scripts/bundle.sh` to keep them.
