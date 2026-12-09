@@ -1,3 +1,4 @@
+import CoreGraphics
 import Network
 import XCTest
 @testable import ReachCore
@@ -15,12 +16,28 @@ final class ReachCoreTests: XCTestCase {
         .key(code: 0x24, down: false, autorepeat: true, flags: 0x0020_0102),
         .modifiers(code: 54, flags: 0x0010_0110),
         .revoked(by: "Harald"),
+        .gesture(Data((0..<600).map { UInt8($0 % 256) })),
     ]
 
     func testMessagesRoundTrip() {
         for m in samples {
             XCTAssertEqual(Message.decode(m.encode()), m)
         }
+    }
+
+    /// Gestures travel as serialized CGEvents; check that survives the trip and stays
+    /// well inside the frame limit.
+    func testSerializedEventSurvivesTheWire() throws {
+        let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -7, wheel2: 3, wheel3: 0))
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: 2)
+        let data = try XCTUnwrap(event.data as Data?)
+        print("serialized CGEvent: \(data.count) bytes")
+        XCTAssertLessThan(data.count, 2000)
+        guard case .gesture(let back)? = Message.decode(Message.gesture(data).encode()) else { return XCTFail() }
+        let copy = try XCTUnwrap(CGEvent(withDataAllocator: nil, data: back as CFData))
+        XCTAssertEqual(copy.type, .scrollWheel)
+        XCTAssertEqual(copy.getIntegerValueField(.scrollWheelEventPointDeltaAxis1), event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1))
+        XCTAssertEqual(copy.getIntegerValueField(.scrollWheelEventScrollPhase), 2)
     }
 
     func testTruncatedMessagesAreRejected() {

@@ -15,6 +15,10 @@ public enum Message: Equatable {
     case modifiers(code: UInt16, flags: UInt64)
     /// Receiver → sender: someone else took control.
     case revoked(by: String)
+    /// A trackpad gesture (pinch, rotate, swipe, smart zoom) as the sender's own
+    /// serialized CGEvent. Gestures have no public API to build them from parts, so the
+    /// event itself is replayed. Both Macs need the same major macOS version.
+    case gesture(Data)
 
     public func encode() -> Data {
         var w = Writer()
@@ -37,6 +41,8 @@ public enum Message: Equatable {
             w.u8(8); w.int(code); w.int(flags)
         case .revoked(let by):
             w.u8(9); w.string(by)
+        case .gesture(let data):
+            w.u8(10); w.int(UInt16(clamping: data.count)); w.bytes(data.prefix(Int(UInt16.max)))
         }
         return w.data
     }
@@ -70,6 +76,9 @@ public enum Message: Equatable {
             return .modifiers(code: code, flags: flags)
         case 9:
             return r.string().map { .revoked(by: $0) }
+        case 10:
+            guard let n = r.int(UInt16.self), let bytes = r.bytes(Int(n)) else { return nil }
+            return .gesture(bytes)
         default:
             return nil
         }
@@ -85,6 +94,8 @@ struct Writer {
     mutating func int<T: FixedWidthInteger>(_ v: T) {
         withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) }
     }
+
+    mutating func bytes(_ d: Data) { data.append(d) }
 
     mutating func string(_ s: String) {
         let bytes = Array(s.utf8.prefix(255))
@@ -114,6 +125,12 @@ struct Reader {
         for k in 0..<n { v |= T(truncatingIfNeeded: bytes[i + k]) << (8 * k) }
         i += n
         return v
+    }
+
+    mutating func bytes(_ n: Int) -> Data? {
+        guard i + n <= bytes.count else { return nil }
+        defer { i += n }
+        return Data(bytes[i..<i + n])
     }
 
     mutating func string() -> String? {

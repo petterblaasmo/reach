@@ -258,9 +258,7 @@ final class Sender {
             .rightMouseDown, .rightMouseUp, .rightMouseDragged,
             .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel,
         ].map(\.rawValue)
-        // Trackpad gestures (rotate, begin/end, gesture, magnify, swipe, smart zoom,
-        // pressure): swallowed while active so the local Mac doesn't switch Spaces.
-        types += [18, 19, 20, 29, 30, 31, 32, 34]
+        types += Self.gestureTypes.map { $0 }
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1)) }
         let refcon = Unmanaged.passUnretained(self).toOpaque()
 
@@ -341,6 +339,11 @@ final class Sender {
         }
     }
 
+    /// Trackpad gestures by raw event type (rotate, begin/end gesture, gesture, magnify,
+    /// swipe, smart magnify, pressure). Forwarded while active, and swallowed so the
+    /// local Mac doesn't zoom or switch Spaces at the same time.
+    private static let gestureTypes: Set<UInt32> = [18, 19, 20, 29, 30, 31, 32, 34]
+
     private static func message(_ type: CGEventType, _ event: CGEvent) -> Message? {
         switch type {
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
@@ -367,7 +370,8 @@ final class Sender {
             return .modifiers(code: UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode)),
                               flags: event.flags.rawValue)
         default:
-            return nil
+            guard gestureTypes.contains(type.rawValue), let data = event.data as Data? else { return nil }
+            return .gesture(data)
         }
     }
 

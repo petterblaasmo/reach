@@ -35,6 +35,13 @@ final class EventPoster {
             event.type = .flagsChanged
             event.flags = flags
             event.post(tap: .cghidEventTap)
+        case .gesture(let data):
+            guard let event = CGEvent(withDataAllocator: nil, data: data as CFData) else { return }
+            // Gestures go to the window under the pointer, and the sender's timestamp
+            // means nothing on this Mac's clock.
+            event.location = cursor
+            if let now = CGEvent(source: nil)?.timestamp { event.timestamp = now }
+            event.post(tap: .cghidEventTap)
         case .hello, .activate, .deactivate, .revoked:
             break
         }

@@ -5,7 +5,7 @@ public enum Wire {
     public static let serviceType = "_reach._tcp"
     public static let port: UInt16 = 52_741
     public static let challengeSize = 32
-    static let maxFrame = 4096
+    static let maxFrame = 16_384
 
     public static func parameters() -> NWParameters {
         let tcp = NWProtocolTCP.Options()
