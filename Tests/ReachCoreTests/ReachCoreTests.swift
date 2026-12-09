@@ -1,0 +1,129 @@
+import Network
+import XCTest
+@testable import ReachCore
+
+final class ReachCoreTests: XCTestCase {
+    static let key = Keys.master(passphrase: "correct horse battery staple")
+
+    let samples: [Message] = [
+        .hello(name: "Petter"),
+        .activate,
+        .deactivate,
+        .move(dx: -3.25, dy: 12.5),
+        .button(index: 2, down: true, clicks: 2, flags: 0x0010_0108),
+        .scroll(dy: -40, dx: 3, continuous: true, phase: 128, momentum: 2),
+        .key(code: 0x24, down: false, autorepeat: true, flags: 0x0020_0102),
+        .modifiers(code: 54, flags: 0x0010_0110),
+        .revoked(by: "Harald"),
+    ]
+
+    func testMessagesRoundTrip() {
+        for m in samples {
+            XCTAssertEqual(Message.decode(m.encode()), m)
+        }
+    }
+
+    func testTruncatedMessagesAreRejected() {
+        for m in samples {
+            let data = m.encode()
+            guard data.count > 1 else { continue }
+            XCTAssertNil(Message.decode(data.dropLast()), "\(m)")
+        }
+    }
+
+    func testCipherRoundTripBothDirections() {
+        let challenge = Keys.randomChallenge()
+        let sender = SessionCipher(master: Self.key, challenge: challenge, role: .sender)
+        let receiver = SessionCipher(master: Self.key, challenge: challenge, role: .receiver)
+        for m in samples {
+            XCTAssertEqual(receiver.open(sender.seal(m)), m)
+            XCTAssertEqual(sender.open(receiver.seal(m)), m)
+        }
+    }
+
+    func testReplayIsRejected() {
+        let challenge = Keys.randomChallenge()
+        let sender = SessionCipher(master: Self.key, challenge: challenge, role: .sender)
+        let receiver = SessionCipher(master: Self.key, challenge: challenge, role: .receiver)
+        let frame = sender.seal(.activate)
+        XCTAssertEqual(receiver.open(frame), .activate)
+        XCTAssertNil(receiver.open(frame))
+    }
+
+    func testFrameFromAnotherSessionIsRejected() {
+        let old = SessionCipher(master: Self.key, challenge: Keys.randomChallenge(), role: .sender)
+        let receiver = SessionCipher(master: Self.key, challenge: Keys.randomChallenge(), role: .receiver)
+        XCTAssertNil(receiver.open(old.seal(.activate)))
+    }
+
+    func testWrongKeyIsRejected() {
+        let challenge = Keys.randomChallenge()
+        let sender = SessionCipher(master: Keys.master(passphrase: "wrong key!"), challenge: challenge, role: .sender)
+        let receiver = SessionCipher(master: Self.key, challenge: challenge, role: .receiver)
+        XCTAssertNil(receiver.open(sender.seal(.hello(name: "Mallory"))))
+    }
+
+    /// Full handshake over loopback TCP, measuring how long an input event takes
+    /// from send to decoded on the other side.
+    func testLoopbackHandshakeAndLatency() throws {
+        let queue = DispatchQueue(label: "test")
+        let listener = try NWListener(using: Wire.parameters(), on: .any)
+        var serverLink: Link?
+        let received = expectation(description: "events received")
+        received.expectedFulfillmentCount = 200
+        var hello: String?
+        var latencies: [Double] = []
+        var sentAt: [UInt64] = []
+
+        listener.newConnectionHandler = { connection in
+            let challenge = Keys.randomChallenge()
+            let cipher = SessionCipher(master: Self.key, challenge: challenge, role: .receiver)
+            let link = Link(connection, queue: queue)
+            link.onReady = { link.send(challenge) }
+            link.onFrame = { frame in
+                switch cipher.open(frame) {
+                case .hello(let name):
+                    hello = name
+                case .move:
+                    latencies.append(Double(DispatchTime.now().uptimeNanoseconds - sentAt.removeFirst()) / 1e6)
+                    received.fulfill()
+                default:
+                    XCTFail("unexpected frame")
+                }
+            }
+            serverLink = link
+            link.start()
+        }
+        let listening = expectation(description: "listening")
+        listener.stateUpdateHandler = { if case .ready = $0 { listening.fulfill() } }
+        listener.start(queue: queue)
+        wait(for: [listening], timeout: 5)
+
+        let client = Link(NWConnection(host: "127.0.0.1", port: listener.port!, using: Wire.parameters()), queue: queue)
+        var clientCipher: SessionCipher?
+        client.onFrame = { frame in
+            XCTAssertEqual(frame.count, Wire.challengeSize)
+            let cipher = SessionCipher(master: Self.key, challenge: frame, role: .sender)
+            clientCipher = cipher
+            client.send(cipher.seal(.hello(name: "Petter")))
+            // Spread sends out like real mouse movement (1 kHz) instead of one burst.
+            for i in 0..<200 {
+                queue.asyncAfter(deadline: .now() + .milliseconds(i)) {
+                    sentAt.append(DispatchTime.now().uptimeNanoseconds)
+                    client.send(cipher.seal(.move(dx: 1, dy: -1)))
+                }
+            }
+        }
+        client.start()
+
+        wait(for: [received], timeout: 10)
+        XCTAssertEqual(hello, "Petter")
+        XCTAssertNotNil(clientCipher)
+        let sorted = latencies.sorted()
+        print(String(format: "loopback latency ms: median %.3f, p99 %.3f, max %.3f",
+                     sorted[sorted.count / 2], sorted[sorted.count * 99 / 100], sorted.last!))
+        client.cancel()
+        serverLink?.cancel()
+        listener.cancel()
+    }
+}
