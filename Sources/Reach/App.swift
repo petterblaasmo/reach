@@ -216,14 +216,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func enterKey() {
+        promptForKey(problem: nil)
+    }
+
+    private func promptForKey(problem: String?) {
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.placeholderString = "At least 12 characters"
-        guard ask("Shared key", "Type the same key on all three Macs. Only Macs with this key can connect.", field: field) else { return }
-        guard field.stringValue.count >= 12 else {
-            NSSound.beep()
-            return enterKey()
+        let help = "Type the same key on all three Macs, at least 12 characters. Only Macs with this key can connect."
+        let text = problem.map { "\($0)\n\n\(help)" } ?? help
+        guard ask("Shared key", text, field: field) else { return }
+        let key = field.stringValue
+        if key.isEmpty {
+            return promptForKey(problem: "Nothing reached the field. Click in it, then type the key.")
         }
-        settings.passphrase = field.stringValue
+        guard key.count >= 12 else {
+            return promptForKey(problem: "That key has \(key.count) characters. It needs at least 12.")
+        }
+        settings.passphrase = key
         startRole()
     }
 
@@ -235,14 +244,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func ask(_ title: String, _ text: String, field: NSTextField) -> Bool {
-        NSApp.activate(ignoringOtherApps: true)
+        // A menu bar app isn't frontmost when its menu is used, so without this the
+        // typing goes to whichever app was in front and the field stays empty.
+        if #available(macOS 14, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = text
         alert.accessoryView = field
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
+        alert.layout()
+        alert.window.level = .floating
         alert.window.initialFirstResponder = field
+        // Runs once the modal session is up, when the window can actually take focus.
+        DispatchQueue.main.async {
+            alert.window.makeKeyAndOrderFront(nil)
+            alert.window.makeFirstResponder(field)
+        }
         return alert.runModal() == .alertFirstButtonReturn
     }
 }
