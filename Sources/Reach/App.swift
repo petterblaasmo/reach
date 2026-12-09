@@ -1,0 +1,248 @@
+import AppKit
+import ApplicationServices
+import ReachCore
+
+enum Role: String {
+    case sender
+    case receiver
+}
+
+struct Settings {
+    private let defaults = UserDefaults.standard
+
+    var role: Role? {
+        get { defaults.string(forKey: "role").flatMap(Role.init) }
+        nonmutating set { defaults.set(newValue?.rawValue, forKey: "role") }
+    }
+
+    var passphrase: String? {
+        get { defaults.string(forKey: "passphrase") }
+        nonmutating set { defaults.set(newValue, forKey: "passphrase") }
+    }
+
+    var target: Target? {
+        get { defaults.string(forKey: "target").flatMap(Target.init(stored:)) }
+        nonmutating set { defaults.set(newValue?.stored, forKey: "target") }
+    }
+}
+
+@main
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+
+    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let settings = Settings()
+    private let personName = NSFullUserName().split(separator: " ").first.map(String.init) ?? "Someone"
+    private let computerName = Host.current().localizedName ?? "Shared Mac"
+    private var sender: Sender?
+    private var receiver: Receiver?
+    private var statusText = ""
+    private var discovered: [String] = []
+    private var activity: NSObjectProtocol?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Keeps App Nap from coalescing our timers and network wakeups.
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+            reason: "Forwarding keyboard and mouse"
+        )
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+        startRole()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        sender?.stop()
+        receiver?.stop()
+    }
+
+    // MARK: Roles
+
+    private func startRole() {
+        sender?.stop()
+        receiver?.stop()
+        sender = nil
+        receiver = nil
+        discovered = []
+
+        guard let role = settings.role else {
+            return show("Choose what this Mac is", symbol: "keyboard", dimmed: true)
+        }
+        guard let passphrase = settings.passphrase, !passphrase.isEmpty else {
+            return show("Set the shared key (the same on all three Macs)", symbol: "key", dimmed: true)
+        }
+        let key = Keys.master(passphrase: passphrase)
+
+        switch role {
+        case .sender:
+            if !CGPreflightListenEventAccess() { CGRequestListenEventAccess() }
+            if !AXIsProcessTrusted() {
+                AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            }
+            let sender = Sender(
+                masterKey: key, name: personName,
+                onStatus: { [weak self] status in
+                    self?.show(status.text,
+                               symbol: status.active ? "cursorarrow.rays" : "keyboard",
+                               dimmed: !status.connected)
+                },
+                onDiscovered: { [weak self] names in self?.discoveredChanged(names) }
+            )
+            self.sender = sender
+            sender.start()
+            if let target = settings.target {
+                sender.connect(to: target)
+                show("Connecting to \(target.label)…", symbol: "keyboard", dimmed: true)
+            } else {
+                show("Looking for the shared Mac…", symbol: "keyboard", dimmed: true)
+            }
+
+        case .receiver:
+            if !CGPreflightPostEventAccess() { CGRequestPostEventAccess() }
+            let receiver = Receiver(masterKey: key, name: computerName) { [weak self] status in
+                guard let self else { return }
+                let text = CGPreflightPostEventAccess()
+                    ? status.text
+                    : "Allow Reach under Accessibility in Privacy & Security, then quit and reopen it"
+                self.show(text, symbol: "display", dimmed: status.controller == nil, title: status.controller)
+            }
+            self.receiver = receiver
+            receiver.start()
+            show("Starting…", symbol: "display", dimmed: true)
+        }
+    }
+
+    private func discoveredChanged(_ names: [String]) {
+        discovered = names.filter { $0 != computerName }
+        // With exactly one shared Mac around, there's nothing to choose.
+        if settings.target == nil, discovered.count == 1 {
+            connect(to: .service(discovered[0]))
+        }
+    }
+
+    private func connect(to target: Target) {
+        settings.target = target
+        sender?.connect(to: target)
+    }
+
+    private func show(_ text: String, symbol: String, dimmed: Bool, title: String? = nil) {
+        statusText = text
+        guard let button = statusItem.button else { return }
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Reach")
+        image?.isTemplate = true
+        button.image = image
+        button.appearsDisabled = dimmed
+        button.imagePosition = .imageLeading
+        button.title = title.map { " \($0)" } ?? (image == nil ? "Reach" : "")
+        button.toolTip = text
+    }
+
+    // MARK: Menu
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let status = NSMenuItem(title: statusText, action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        menu.addItem(status)
+        menu.addItem(.separator())
+
+        menu.addItem(item("This Mac controls the shared Mac", #selector(chooseSender), on: settings.role == .sender))
+        menu.addItem(item("This is the shared Mac", #selector(chooseReceiver), on: settings.role == .receiver))
+
+        if settings.role == .sender {
+            menu.addItem(.separator())
+            let header = NSMenuItem(title: discovered.isEmpty ? "No shared Mac found on this network" : "Shared Macs nearby",
+                                    action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+            for name in discovered {
+                let entry = item(name, #selector(pickService(_:)), on: settings.target == .service(name))
+                entry.representedObject = name
+                entry.indentationLevel = 1
+                menu.addItem(entry)
+            }
+            if let target = settings.target, case .address = target {
+                let entry = item(target.label, nil, on: true)
+                entry.indentationLevel = 1
+                menu.addItem(entry)
+            }
+            menu.addItem(item("Connect to address…", #selector(enterAddress)))
+        }
+
+        menu.addItem(.separator())
+        menu.addItem(item(settings.passphrase == nil ? "Set shared key…" : "Change shared key…", #selector(enterKey)))
+        menu.addItem(item("Open Privacy & Security…", #selector(openPrivacy)))
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Quit Reach", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+    }
+
+    private func item(_ title: String, _ action: Selector?, on: Bool = false) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.state = on ? .on : .off
+        return item
+    }
+
+    @objc private func chooseSender() {
+        settings.role = .sender
+        startRole()
+    }
+
+    @objc private func chooseReceiver() {
+        settings.role = .receiver
+        startRole()
+    }
+
+    @objc private func pickService(_ item: NSMenuItem) {
+        guard let name = item.representedObject as? String else { return }
+        connect(to: .service(name))
+    }
+
+    @objc private func enterAddress() {
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = "192.168.1.20 or macbook.local"
+        if case .address? = settings.target { field.stringValue = settings.target?.label ?? "" }
+        guard ask("Connect to the shared Mac", "Its address, if it doesn't show up in the list by itself.", field: field),
+              let target = Target(typed: field.stringValue) else { return }
+        connect(to: target)
+    }
+
+    @objc private func enterKey() {
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = "At least 12 characters"
+        guard ask("Shared key", "Type the same key on all three Macs. Only Macs with this key can connect.", field: field) else { return }
+        guard field.stringValue.count >= 12 else {
+            NSSound.beep()
+            return enterKey()
+        }
+        settings.passphrase = field.stringValue
+        startRole()
+    }
+
+    @objc private func openPrivacy() {
+        let pane = settings.role == .sender ? "Privacy_ListenEvent" : "Privacy_Accessibility"
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func ask(_ title: String, _ text: String, field: NSTextField) -> Bool {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+}
