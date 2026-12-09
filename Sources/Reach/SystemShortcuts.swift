@@ -31,6 +31,18 @@ enum SystemShortcuts {
     private static let defaultsKey = "suspendedShortcuts"
     private static let lock = NSLock()
 
+    /// Off the input thread: ~30 window server round trips would delay the first
+    /// forwarded event by tens of milliseconds.
+    private static let queue = DispatchQueue(label: "reach.shortcuts", qos: .userInitiated)
+
+    static func suspendSoon() {
+        queue.async { suspend() }
+    }
+
+    static func restoreSoon() {
+        queue.async { restore() }
+    }
+
     static func suspend() {
         lock.lock()
         defer { lock.unlock() }

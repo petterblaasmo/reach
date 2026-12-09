@@ -198,7 +198,7 @@ final class Sender {
             if let sent = self.helloSentAt, Date().timeIntervalSince(sent) < 1 {
                 self.report("\(target.label) rejected the shared key. Check it on both Macs")
             } else {
-                self.report("Can't reach \(target.label). Retrying…")
+                self.report("Can't reach \(target.label). Retrying… If this keeps up, allow Reach under Local Network in Privacy & Security")
             }
             self.helloSentAt = nil
             self.queue.asyncAfter(deadline: .now() + 2) { [weak self] in
@@ -207,6 +207,12 @@ final class Sender {
             }
         }
         link.start()
+        // Bonjour resolution never fails on its own (it keeps waiting, e.g. when Local
+        // Network access is denied), so give up after a while and start over.
+        queue.asyncAfter(deadline: .now() + 6) { [weak self, weak link] in
+            guard let self, let link, gen == self.generation, !self.isConnected else { return }
+            link.cancel()
+        }
     }
 
     /// Returns whether control was active.
@@ -228,6 +234,12 @@ final class Sender {
         lock.unlock()
         if wasActive { Self.releaseCursor() }
         report(text)
+    }
+
+    private var isConnected: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cipher != nil
     }
 
     private var isStopped: Bool {
@@ -380,7 +392,7 @@ final class Sender {
     private static func captureCursor(_ anchor: inout CGPoint) {
         anchor = CGEvent(source: nil)?.location ?? .zero
         CGAssociateMouseAndMouseCursorPosition(0)
-        SystemShortcuts.suspend()
+        SystemShortcuts.suspendSoon()
     }
 
     /// Detaching the cursor is only guaranteed for the frontmost app, and Reach lives in
@@ -394,7 +406,7 @@ final class Sender {
 
     private static func releaseCursor() {
         CGAssociateMouseAndMouseCursorPosition(1)
-        SystemShortcuts.restore()
+        SystemShortcuts.restoreSoon()
     }
 
     private static func play(_ sound: String) {
