@@ -39,6 +39,31 @@ The script:
 
 Add `DRAFT=1` to look the release over before it's public, then publish it on GitHub.
 
+## From GitHub Actions
+
+The same script runs in the **Release** workflow, so a release doesn't need your Mac:
+
+```sh
+gh workflow run release.yml -f version=1.2.3 -f draft=false
+```
+
+or Actions → Release → Run workflow. It releases the tip of `main`. Left alone,
+`draft` is on and you get a draft release to look over.
+
+The workflow reads five secrets from the `release` environment, which only `main` is
+allowed to use:
+
+| Secret | What |
+|---|---|
+| `DEVELOPER_ID_P12` | The Developer ID Application certificate with its private key, as base64 of a `.p12` |
+| `DEVELOPER_ID_P12_PASSWORD` | The password of that `.p12` |
+| `NOTARY_KEY` | An App Store Connect API key (the contents of the `.p8`), Developer role |
+| `NOTARY_KEY_ID` | That key's ID |
+| `NOTARY_ISSUER_ID` | The issuer ID shown above the keys in App Store Connect |
+
+Whoever can run this workflow can ship a signed update to everyone, so keep write
+access to the repository narrow.
+
 ## A release reaches everyone
 
 Every copy of Reach with **Update Automatically** on installs a published release
