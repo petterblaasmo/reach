@@ -1,60 +1,149 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.svg">
+  <img src="docs/hero-light.svg" width="760" alt="Two Macs send their keyboard and trackpad to one shared Mac. The one that double-tapped right Command is in control.">
+</picture>
+
 # Reach
 
-Control a shared Mac's mouse and keyboard from your own Mac. Double-tap **right ⌘**
-to take control, double-tap again to come back. You look at the shared Mac's own
-screen, so no video is sent: only input, a few bytes per event.
+**Your keyboard and trackpad, on the Mac across the room.**
+
+Double-tap right ⌘ and everything you type, click, scroll and pinch goes to a shared
+Mac on your network. Double-tap again and you're back on your own.
+
+[![Release](https://img.shields.io/github/v/release/petterblaasmo/reach?label=release)](https://github.com/petterblaasmo/reach/releases/latest)
+![macOS 13+](https://img.shields.io/badge/macOS-13%2B-blue)
+![Apple Silicon and Intel](https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-blue)
+[![MIT license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+[Download](https://github.com/petterblaasmo/reach/releases/latest) ·
+[How it works](docs/how-it-works.md) ·
+[Troubleshooting](docs/troubleshooting.md)
+
+</div>
+
+## What it's for
+
+A Mac that several people use but nobody sits at: the one driving the big screen in
+the meeting room, a build machine, a studio Mac. You look at its own screen, so Reach
+sends no video. It sends only your input, a few bytes per event, which is why it feels
+like the keyboard is plugged straight in.
+
+- **One gesture.** Double-tap right ⌘ to take control, double-tap to come back.
+- **Everyone can connect at once.** Whoever double-tapped last is in control; the
+  shared Mac's menu bar shows who that is.
+- **The whole trackpad.** Pinch, rotate, smart zoom and swipes come along, as do
+  ⌘-Tab, Mission Control, Spotlight and screenshots.
+- **Encrypted.** Nobody else on the network can read your keystrokes or type on the
+  shared Mac.
+- **Small.** One menu bar app, no dependencies, no account, no server.
+
+## Install
+
+1. Download `Reach.zip` from the [latest release](https://github.com/petterblaasmo/reach/releases/latest).
+2. Unzip it and move **Reach** to Applications. Do this on the shared Mac and on
+   every Mac that will control it.
+
+Reach is signed and notarized, so it opens like any other app. It needs macOS 13 or
+later and runs on both Apple Silicon and Intel.
 
 ## Set up
 
-1. `./scripts/bundle.sh` → `build/Reach.zip`. Copy it to all three Macs and move
-   `Reach.app` to `/Applications`.
-2. The first time you open it: right-click → Open (it isn't notarized). If macOS still
-   refuses: `xattr -dr com.apple.quarantine /Applications/Reach.app`.
-3. In the menu bar icon:
-   - **Shared Mac:** "This is the shared Mac". Allow Reach under **Accessibility**.
-   - **Your own Mac:** "This Mac controls the shared Mac". Allow Reach under
-     **Accessibility** and **Input Monitoring**, and allow local network access.
-   - On all three: **Set shared key…** with the same key (12+ characters).
-4. Your Mac finds the shared Mac on its own. If not, use **Connect to address…**.
+Open Reach on each Mac. It lives in the menu bar.
 
-After granting permissions, quit and reopen Reach if it doesn't pick them up.
+| | On the shared Mac | On your own Mac |
+|---|---|---|
+| **1. Choose the role** | This is the shared Mac | This Mac controls the shared Mac |
+| **2. Allow in Privacy & Security** | Accessibility | Accessibility, Input Monitoring and Local Network |
+| **3. Set shared key…** | The same key on every Mac, 12 characters or more | The same key |
+
+Your Mac finds the shared Mac by itself. If it doesn't, choose **Connect to
+address…** and type the shared Mac's IP address or `name.local`.
+
+macOS applies new permissions when an app starts, so quit and reopen Reach after
+allowing them.
 
 ## Use
 
 | | |
 |---|---|
-| Double-tap right ⌘ | Take control (Tink). Your cursor freezes, everything goes to the shared Mac |
-| Double-tap right ⌘ again | Back to your own Mac (Pop) |
-| Funk sound | Not connected yet |
-| Someone else double-taps | They take over; your Mac gets its input back |
-
-The shared Mac's menu bar shows who's in control.
+| Double-tap right ⌘ | Take control. You hear *Tink*, your pointer stays put and everything goes to the shared Mac |
+| Double-tap right ⌘ again | Back to your own Mac (*Pop*) |
+| Someone else double-taps | They take over and your Mac gets its input back |
+| *Funk* | Control couldn't be taken. The menu bar icon says why |
 
 ## Latency
 
-Every event is sent the moment it happens (TCP with no-delay, Wi-Fi voice queue).
-Loopback, including encryption: about 0.2 ms median (`swift test`). Over the network
-it's mostly down to the connection:
+Every event is sent the moment it happens. On one Mac, encryption included, a round
+trip takes about 0.2 ms (`swift test` measures it). Between Macs it comes down to the
+network:
 
 | Link | Typical |
 |---|---|
-| Thunderbolt cable (Thunderbolt Bridge) | < 1 ms |
-| Ethernet | ~1 ms |
+| Thunderbolt cable (Thunderbolt Bridge) | under 1 ms |
+| Ethernet | about 1 ms |
 | Same Wi-Fi | 2–5 ms, with occasional spikes |
 
 ## Security
 
-Traffic is encrypted (ChaCha20-Poly1305) with keys from the shared key, salted per
-connection, with replay protection. Without the key, a Mac on the network can neither
-read your keystrokes nor type on the shared Mac. The key is stored in Reach's
-preferences on each Mac.
+Traffic is encrypted with ChaCha20-Poly1305. The keys come from the shared key and
+are different for every connection, and replayed traffic is rejected. A Mac without
+the key can connect to the port, but it can't read your input or send any, and is
+dropped.
+
+The shared key is the whole lock: anyone who has it can type on the shared Mac.
+[SECURITY.md](SECURITY.md) says what Reach does and doesn't protect against, and how
+to report a problem.
 
 ## Limits
 
-- Trackpad gestures (pinch, rotate, smart zoom, swipes) are replayed as raw events, so
-  both Macs need the same major macOS version.
+- Trackpad gestures are replayed as recorded, so both Macs need the same major macOS
+  version for them. Everything else works across versions.
 - Media keys (volume, brightness) still act on your own Mac.
-- While a password field is focused on *your* Mac, macOS hides keystrokes from Reach.
-  Click somewhere else first.
-- Rebuilding with ad-hoc signing resets the permissions. Build with
-  `SIGN_IDENTITY="Developer ID Application: …" ./scripts/bundle.sh` to keep them.
+- While a password field has the keyboard on *your* Mac, macOS keeps key presses to
+  itself. Reach won't take control then and tells you which app is holding it.
+- Reach turns off your own Mac's system shortcuts while you're in control, so they
+  reach the shared Mac instead, and turns them back on when you return. This uses a
+  private macOS call.
+
+## Something not working?
+
+The menu bar icon's first line says what Reach is waiting for. The usual suspects:
+
+| What you see | Fix |
+|---|---|
+| A warning icon and "Reach can't see your keyboard" | Allow Reach under Input Monitoring, then quit and reopen it |
+| "No shared Mac found on this network" | Allow Local Network access, or use **Connect to address…** |
+| "…rejected the shared key" | Set the same key on both Macs |
+| Nothing moves on the shared Mac | Allow Reach under Accessibility there, then quit and reopen it |
+
+More in [Troubleshooting](docs/troubleshooting.md).
+
+## Build from source
+
+You need Xcode 16 or its command line tools.
+
+```sh
+git clone https://github.com/petterblaasmo/reach.git
+cd reach
+swift test            # protocol, encryption and loopback latency
+./scripts/bundle.sh   # build/Reach.app and build/Reach.zip
+```
+
+A build without a certificate is signed ad hoc, and macOS then asks for the
+permissions again after every rebuild. Sign with your own certificate to keep them:
+
+```sh
+SIGN_IDENTITY="Apple Development: you@example.com (TEAMID)" ./scripts/bundle.sh
+```
+
+## Contributing
+
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers
+how the code is laid out and how to try a change, and
+[How it works](docs/how-it-works.md) explains the design.
+
+## License
+
+[MIT](LICENSE)
