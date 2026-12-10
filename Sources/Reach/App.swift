@@ -93,10 +93,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         busy = false
 
         guard let role = settings.role else {
-            return show("Choose what this Mac is", symbol: "keyboard", dimmed: true)
+            return show("Choose what this Mac is", dimmed: true)
         }
         guard let passphrase = settings.passphrase, !passphrase.isEmpty else {
-            return show("Set the shared key (the same on all three Macs)", symbol: "key", dimmed: true)
+            return show("Set the shared key (the same on all three Macs)", dimmed: true)
         }
         let key = Keys.master(passphrase: passphrase)
 
@@ -110,9 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 masterKey: key, name: personName,
                 onStatus: { [weak self] status in
                     guard let self else { return }
-                    let symbol = status.blocked != nil ? "exclamationmark.triangle"
-                        : status.active ? "cursorarrow.rays" : "keyboard"
-                    self.show(status.text, symbol: symbol, dimmed: !status.connected)
+                    let look: Look = status.blocked != nil ? .warning : status.active ? .inControl : .waiting
+                    self.show(status.text, look, dimmed: !status.connected)
                     if let blocked = status.blocked { self.explain(blocked) }
                     self.busy = status.active
                     self.installWhenIdle()
@@ -123,9 +122,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sender.start()
             if let target = settings.target {
                 sender.connect(to: target)
-                show("Connecting to \(target.label)…", symbol: "keyboard", dimmed: true)
+                show("Connecting to \(target.label)…", dimmed: true)
             } else {
-                show("Looking for the shared Mac…", symbol: "keyboard", dimmed: true)
+                show("Looking for the shared Mac…", dimmed: true)
             }
 
         case .receiver:
@@ -135,13 +134,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let text = CGPreflightPostEventAccess()
                     ? status.text
                     : "Allow Reach under Accessibility in Privacy & Security, then quit and reopen it"
-                self.show(text, symbol: "display", dimmed: status.controller == nil, title: status.controller)
+                self.show(text, status.controller == nil ? .waiting : .inControl,
+                          dimmed: status.controller == nil, title: status.controller)
                 self.busy = status.controller != nil
                 self.installWhenIdle()
             }
             self.receiver = receiver
             receiver.start()
-            show("Starting…", symbol: "display", dimmed: true)
+            show("Starting…", dimmed: true)
         }
     }
 
@@ -158,15 +158,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sender?.connect(to: target)
     }
 
-    private func show(_ text: String, symbol: String, dimmed: Bool, title: String? = nil) {
+    /// What the menu bar icon is saying.
+    private enum Look {
+        case waiting, inControl, warning
+    }
+
+    private func show(_ text: String, _ look: Look = .waiting, dimmed: Bool, title: String? = nil) {
         statusText = text
         guard let button = statusItem.button else { return }
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Reach")
-        image?.isTemplate = true
-        button.image = image
+        // A warning borrows the system's triangle: it has to be noticed, not recognised.
+        let warning = look == .warning
+            ? NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "Reach needs attention")
+            : nil
+        button.image = warning ?? Mark.image(solid: look == .inControl)
         button.appearsDisabled = dimmed
         button.imagePosition = .imageLeading
-        button.title = title.map { " \($0)" } ?? (image == nil ? "Reach" : "")
+        button.title = title.map { " \($0)" } ?? ""
         button.toolTip = text
     }
 

@@ -5,6 +5,8 @@
   <img src="docs/hero-light.svg" width="760" alt="Two Macs send their keyboard and trackpad to one shared Mac. The one that double-tapped right Command is in control.">
 </picture>
 
+<img src="docs/icon.png" width="96" alt="">
+
 # Reach
 
 **Your keyboard and trackpad, on the Mac across the room.**

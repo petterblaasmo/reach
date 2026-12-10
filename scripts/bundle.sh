@@ -14,9 +14,10 @@ bin="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/Reach"
 app=build/Reach.app
 plist="$app/Contents/Info.plist"
 rm -rf "$app" build/Reach.zip
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/Reach"
 cp Resources/Info.plist "$plist"
+cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 if [ -n "${VERSION:-}" ]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$plist"
   # The build number only has to grow from one release to the next.
