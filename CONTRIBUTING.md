@@ -36,6 +36,7 @@ SIGN_IDENTITY="Apple Development: you@example.com (TEAMID)" ./scripts/bundle.sh
 ```
 
 [How it works](docs/how-it-works.md) explains the design and where things live.
+[Releasing](docs/releasing.md) is for maintainers.
 
 ## Pull requests
 
