@@ -21,7 +21,9 @@ concurrency: release
 
 jobs:
   release:
-    runs-on: macos-latest
+    # GitHub's Apple Silicon runners can sit in the queue until the job is dropped. The
+    # Intel ones start at once, and the app comes out universal either way.
+    runs-on: macos-26-intel
     # The signing secrets belong to this environment, which only main may use.
     environment: release
     steps:
