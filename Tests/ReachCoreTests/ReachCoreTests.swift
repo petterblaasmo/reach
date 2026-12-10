@@ -19,6 +19,19 @@ final class ReachCoreTests: XCTestCase {
         .gesture(Data((0..<600).map { UInt8($0 % 256) })),
     ]
 
+    func testKeyboardWatchNoticesKeysTheTapNeverGets() {
+        var watch = KeyboardWatch(hidKeyDowns: 100)
+        XCTAssertFalse(watch.isBlind(hidKeyDowns: 100))
+        XCTAssertFalse(watch.isBlind(hidKeyDowns: 102), "a system shortcut or two isn't proof")
+        XCTAssertTrue(watch.isBlind(hidKeyDowns: 103))
+        watch.sawKey()
+        XCTAssertFalse(watch.isBlind(hidKeyDowns: 5_000))
+
+        let wrapped = KeyboardWatch(hidKeyDowns: .max - 1)
+        XCTAssertFalse(wrapped.isBlind(hidKeyDowns: .max))
+        XCTAssertTrue(wrapped.isBlind(hidKeyDowns: 1))
+    }
+
     func testMessagesRoundTrip() {
         for m in samples {
             XCTAssertEqual(Message.decode(m.encode()), m)

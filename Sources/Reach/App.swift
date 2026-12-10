@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusText = ""
     private var discovered: [String] = []
     private var activity: NSObjectProtocol?
+    private var explainedKeyboard = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         SystemShortcuts.restore()
@@ -92,9 +93,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let sender = Sender(
                 masterKey: key, name: personName,
                 onStatus: { [weak self] status in
-                    self?.show(status.text,
-                               symbol: status.active ? "cursorarrow.rays" : "keyboard",
-                               dimmed: !status.connected)
+                    let symbol = status.blocked != nil ? "exclamationmark.triangle"
+                        : status.active ? "cursorarrow.rays" : "keyboard"
+                    self?.show(status.text, symbol: symbol, dimmed: !status.connected)
+                    if let blocked = status.blocked { self?.explain(blocked) }
                 },
                 onDiscovered: { [weak self] names in self?.discoveredChanged(names) }
             )
@@ -245,14 +247,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func ask(_ title: String, _ text: String, field: NSTextField) -> Bool {
-        // A menu bar app isn't frontmost when its menu is used, so without this the
-        // typing goes to whichever app was in front and the field stays empty.
+    /// Spells out a blocked keyboard once per launch: the menu bar status alone is easy
+    /// to miss, and the cure is in System Settings. A password field is left to the
+    /// status line, since that passes by itself.
+    private func explain(_ block: KeyboardBlock) {
+        if case .secureInput = block { return }
+        guard !explainedKeyboard else { return }
+        explainedKeyboard = true
+        let allowed = block == .notArriving
+        activate()
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Reach can't see your keyboard"
+        alert.informativeText = "Your pointer would go to the shared Mac while your typing stayed on this one, so control stays here.\n\n"
+            + (allowed
+                ? "Reach is allowed under Input Monitoring, but macOS only applies that when the app reopens. If this comes back, turn Reach off and on again there."
+                : "Allow Reach under Input Monitoring in Privacy & Security, then quit and reopen it.")
+        alert.addButton(withTitle: allowed ? "Quit & Reopen" : "Open Input Monitoring")
+        alert.addButton(withTitle: "Not Now")
+        alert.window.level = .floating
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if allowed { relaunch() } else { openPrivacy() }
+    }
+
+    private func relaunch() {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, _ in
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+        }
+    }
+
+    private func activate() {
         if #available(macOS 14, *) {
             NSApp.activate()
         } else {
             NSApp.activate(ignoringOtherApps: true)
         }
+    }
+
+    private func ask(_ title: String, _ text: String, field: NSTextField) -> Bool {
+        // A menu bar app isn't frontmost when its menu is used, so without this the
+        // typing goes to whichever app was in front and the field stays empty.
+        activate()
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = text
