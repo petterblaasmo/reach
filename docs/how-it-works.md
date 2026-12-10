@@ -1,0 +1,152 @@
+# How Reach works
+
+Reach is one menu bar app with two roles. On your own Mac it is a **sender**: it
+watches your input and, while you're in control, forwards it instead of letting your
+Mac act on it. On the shared Mac it is a **receiver**: it replays what it's sent as if
+it came from that Mac's own keyboard and trackpad.
+
+```
+ your Mac (sender)                                   shared Mac (receiver)
+┌──────────────────────────┐                        ┌──────────────────────────┐
+│ event tap                │   TCP 52741, sealed    │ open and check order     │
+│  → Message               │  ───────────────────▶  │  → Message               │
+│  → seal (ChaCha20)       │   one frame per event  │  → post as a CGEvent     │
+└──────────────────────────┘                        └──────────────────────────┘
+```
+
+## Where the code is
+
+| File | What it does |
+|---|---|
+| `Sources/ReachCore/Message.swift` | Everything that crosses the wire, and its binary encoding |
+| `Sources/ReachCore/Crypto.swift` | Key stretching and the per-connection cipher |
+| `Sources/ReachCore/Link.swift` | A TCP connection carrying length-prefixed frames |
+| `Sources/ReachCore/KeyboardWatch.swift` | Notices when macOS keeps key presses from the tap |
+| `Sources/Reach/Sender.swift` | Event tap, double-tap detection, connection to the shared Mac |
+| `Sources/Reach/Receiver.swift` | Listener, sessions, who is in control |
+| `Sources/Reach/EventPoster.swift` | Turns messages back into input on the shared Mac |
+| `Sources/Reach/SystemShortcuts.swift` | Switches the local Mac's system shortcuts off while in control |
+| `Sources/Reach/App.swift` | Menu bar item, settings, permission prompts |
+
+`ReachCore` has no UI and is what the tests cover.
+
+## Capturing input
+
+The sender installs a `CGEventTap` at the HID level, the earliest point an app can
+see input. Every event passes through its callback:
+
+- **Not in control:** the event is returned untouched. The only thing looked at is
+  whether it completes a double-tap of right ⌘: two clean taps within 350 ms, with no
+  other key, click or scroll in between, so ordinary ⌘ shortcuts never trigger it.
+- **In control:** the event is turned into a `Message`, sent, and swallowed, so your
+  own Mac doesn't react to it.
+
+Input is sent as raw facts: key codes, pointer deltas, modifier flags. The shared Mac
+turns key codes into characters with its own keyboard layout.
+
+The pointer on your own Mac is detached from the mouse while you're in control and
+put back if it drifts, so it's where you left it when you return.
+
+### When macOS keeps the keyboard back
+
+There are two situations where a tap gets the pointer but no key presses: Reach isn't
+allowed under Input Monitoring, or an app has turned on secure input for a password
+field. Taking control then would move your mouse to the shared Mac and leave your
+typing on your own.
+
+macOS counts every hardware key press, whoever gets to see it. `KeyboardWatch`
+compares that count with what the tap was handed. If keys were pressed since Reach
+started and none reached the tap, Reach refuses to take control and says what's in the
+way. It keeps checking four times a second while in control, and hands control back
+if a password prompt takes the keyboard.
+
+### System shortcuts
+
+The window server handles shortcuts like ⌘-Tab before any event tap sees them. To
+forward them, Reach switches them off on your own Mac while you're in control
+(`CGSSetSymbolicHotKeyEnabled`, a private call) and switches them back on afterwards.
+Only shortcuts that were on are touched. The list is saved first, so if Reach crashes
+while in control it restores them the next time it starts.
+
+## Replaying input
+
+The receiver posts each message as a `CGEvent` from the HID system state. It keeps
+track of the pointer position, the buttons and keys held down and the modifiers, so
+that:
+
+- moves become drags while a button is held,
+- the pointer stops at the outer edges of the screens,
+- everything still held is released when control ends or a connection drops, so ⌘ or
+  a mouse button never sticks.
+
+Trackpad gestures (pinch, rotate, swipe, smart zoom) can't be built from parts with
+public API. The sender serializes the gesture's own `CGEvent`, and the receiver
+replays it at its pointer position with its own clock's timestamp. That format
+belongs to macOS, which is why gestures need the same major version on both Macs.
+
+## Who is in control
+
+Any number of senders can be connected. `activate` from one makes it the controller;
+if another was in control, it gets `revoked` with the new controller's name and gives
+its Mac its input back. Messages from anyone but the controller are ignored.
+
+## The connection
+
+The receiver listens on TCP port 52741 and advertises `_reach._tcp` over Bonjour. The
+sender browses for that service, or connects to an address typed by hand.
+
+Latency is what matters, so:
+
+- `TCP_NODELAY` is on. Nagle's algorithm would hold small packets for about 40 ms.
+- Packets are marked for the interactive voice class, which Wi-Fi sends first.
+- Keepalives notice a dead link within about 6 seconds, and the sender reconnects by
+  itself.
+
+### Frames
+
+Each frame is a 2-byte little-endian length followed by that many bytes, 16 384 at
+most.
+
+### Handshake
+
+1. The receiver sends a random 32-byte challenge, unencrypted.
+2. Both sides derive two session keys from the shared key and the challenge, one for
+   each direction.
+3. The sender sends `hello` with the person's name, sealed. If the receiver can't
+   open it, the keys differ and it hangs up. A peer that hasn't said `hello` within
+   5 seconds is dropped.
+
+There is no separate authentication step: being able to seal a valid frame is the
+proof.
+
+### Encryption
+
+| Step | How |
+|---|---|
+| Shared key → master key | PBKDF2-HMAC-SHA256, 200 000 rounds, once at launch |
+| Master key + challenge → session keys | HKDF-SHA256, one key per direction |
+| Each frame | ChaCha20-Poly1305 with a random nonce |
+| Replay protection | A 64-bit sequence number inside each frame; it must increase |
+
+Because the challenge is new for every connection, frames recorded from an earlier
+session don't open in a later one.
+
+### Messages
+
+After decryption a frame is an 8-byte sequence number, a 1-byte tag and the fields
+below, all little-endian.
+
+| Tag | Message | Fields |
+|---|---|---|
+| 1 | `hello` | name |
+| 2 | `activate` | |
+| 3 | `deactivate` | |
+| 4 | `move` | dx, dy (Float32) |
+| 5 | `button` | index, down, click count, modifier flags |
+| 6 | `scroll` | dy, dx, continuous, phase, momentum phase |
+| 7 | `key` | key code, down, autorepeat, modifier flags |
+| 8 | `modifiers` | key code, modifier flags |
+| 9 | `revoked` | name of the new controller |
+| 10 | `gesture` | serialized `CGEvent` |
+
+Unknown tags and truncated messages are rejected.
