@@ -24,6 +24,12 @@ struct Settings {
         get { defaults.string(forKey: "target").flatMap(Target.init(stored:)) }
         nonmutating set { defaults.set(newValue?.stored, forKey: "target") }
     }
+
+    /// On until someone switches it off: few people go looking for updates themselves.
+    var updatesAutomatically: Bool {
+        get { defaults.object(forKey: "automaticUpdates") as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: "automaticUpdates") }
+    }
 }
 
 @main
@@ -47,6 +53,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var discovered: [String] = []
     private var activity: NSObjectProtocol?
     private var explainedKeyboard = false
+    // REACH_UPDATE_FEED points a test run at a feed of its own.
+    private let updater = Updater(
+        bundle: Bundle.main.bundleURL,
+        feed: ProcessInfo.processInfo.environment["REACH_UPDATE_FEED"].flatMap(URL.init(string:)) ?? Updater.feed
+    )
+    private var updateTimer: Timer?
+    /// Someone is in control through this Mac, so it's the wrong moment to reopen.
+    private var busy = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         SystemShortcuts.restore()
@@ -59,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
         startRole()
+        scheduleUpdates()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -75,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sender = nil
         receiver = nil
         discovered = []
+        busy = false
 
         guard let role = settings.role else {
             return show("Choose what this Mac is", symbol: "keyboard", dimmed: true)
@@ -93,10 +109,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let sender = Sender(
                 masterKey: key, name: personName,
                 onStatus: { [weak self] status in
+                    guard let self else { return }
                     let symbol = status.blocked != nil ? "exclamationmark.triangle"
                         : status.active ? "cursorarrow.rays" : "keyboard"
-                    self?.show(status.text, symbol: symbol, dimmed: !status.connected)
-                    if let blocked = status.blocked { self?.explain(blocked) }
+                    self.show(status.text, symbol: symbol, dimmed: !status.connected)
+                    if let blocked = status.blocked { self.explain(blocked) }
+                    self.busy = status.active
+                    self.installWhenIdle()
                 },
                 onDiscovered: { [weak self] names in self?.discoveredChanged(names) }
             )
@@ -117,6 +136,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     ? status.text
                     : "Allow Reach under Accessibility in Privacy & Security, then quit and reopen it"
                 self.show(text, symbol: "display", dimmed: status.controller == nil, title: status.controller)
+                self.busy = status.controller != nil
+                self.installWhenIdle()
             }
             self.receiver = receiver
             receiver.start()
@@ -184,6 +205,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(item(settings.passphrase == nil ? "Set shared key…" : "Change shared key…", #selector(enterKey)))
         menu.addItem(item("Open Privacy & Security…", #selector(openPrivacy)))
+        if updater != nil {
+            menu.addItem(.separator())
+            menu.addItem(item("Check for Updates…", #selector(checkForUpdates)))
+            menu.addItem(item("Update Automatically", #selector(toggleAutomaticUpdates), on: settings.updatesAutomatically))
+        }
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit Reach", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
@@ -268,6 +294,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.window.level = .floating
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         if allowed { relaunch() } else { openPrivacy() }
+    }
+
+    // MARK: Updates
+
+    private func scheduleUpdates() {
+        updateTimer?.invalidate()
+        updateTimer = nil
+        guard updater != nil, settings.updatesAutomatically else { return }
+        // Shortly after opening, then a few times a day for Macs that are never restarted.
+        let timer = Timer(fire: Date().addingTimeInterval(15), interval: 6 * 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.updateQuietly() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        updateTimer = timer
+    }
+
+    private func updateQuietly() async {
+        guard let updater, settings.updatesAutomatically else { return }
+        // Being offline or GitHub being down isn't worth a word; the next round tries again.
+        _ = try? await updater.stage()
+        installWhenIdle()
+    }
+
+    /// Reopening takes a second and drops the connection, so it waits until nobody is
+    /// in control and no dialog is open.
+    private func installWhenIdle() {
+        guard let updater, updater.staged != nil, settings.updatesAutomatically,
+              !busy, NSApp.modalWindow == nil else { return }
+        // Fails when Reach sits somewhere it can't write to. Check for Updates… says so.
+        guard (try? updater.install()) != nil else { return }
+        relaunch()
+    }
+
+    @objc private func checkForUpdates() {
+        guard let updater else { return }
+        Task {
+            do {
+                guard let version = try await updater.stage() else {
+                    alert("Reach is up to date", "Version \(updater.current) is the newest.", buttons: "OK")
+                    return
+                }
+                guard alert("Reach \(version) is available",
+                            "You have \(updater.current). Reach reopens by itself once it's installed.",
+                            buttons: "Install and Reopen", "Not Now") else { return }
+                try updater.install()
+                relaunch()
+            } catch {
+                guard alert("Reach couldn't be updated",
+                            "\(error.localizedDescription)\n\nYou can download the newest version yourself.",
+                            buttons: "Open Download Page", "Not Now"),
+                      let page = URL(string: "https://github.com/petterblaasmo/reach/releases/latest") else { return }
+                NSWorkspace.shared.open(page)
+            }
+        }
+    }
+
+    @objc private func toggleAutomaticUpdates() {
+        settings.updatesAutomatically = !settings.updatesAutomatically
+        scheduleUpdates()
+    }
+
+    /// Returns whether the first button was chosen.
+    @discardableResult
+    private func alert(_ title: String, _ text: String, buttons: String...) -> Bool {
+        activate()
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        buttons.forEach { alert.addButton(withTitle: $0) }
+        alert.window.level = .floating
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     private func relaunch() {
