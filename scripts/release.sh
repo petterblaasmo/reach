@@ -7,6 +7,8 @@
 #
 # NOTARY_PROFILE names credentials saved once with
 #   xcrun notarytool store-credentials my-profile
+# Where there's no keychain to save them in, as in CI, give an App Store Connect API
+# key instead: NOTARY_KEY_FILE (the .p8), NOTARY_KEY_ID and NOTARY_ISSUER_ID.
 # DRAFT=1 leaves the release as a draft to look over first. See docs/releasing.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -17,7 +19,13 @@ fail() { echo "release: $1" >&2; exit 1; }
 
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "give a version like 1.2.3"
 [ -n "${SIGN_IDENTITY:-}" ] || fail "set SIGN_IDENTITY to a Developer ID Application certificate"
-[ -n "${NOTARY_PROFILE:-}" ] || fail "set NOTARY_PROFILE to a notarytool keychain profile"
+if [ -n "${NOTARY_KEY_FILE:-}" ]; then
+  [ -n "${NOTARY_KEY_ID:-}" ] && [ -n "${NOTARY_ISSUER_ID:-}" ] || fail "NOTARY_KEY_FILE needs NOTARY_KEY_ID and NOTARY_ISSUER_ID"
+  notary=(--key "$NOTARY_KEY_FILE" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
+else
+  [ -n "${NOTARY_PROFILE:-}" ] || fail "set NOTARY_PROFILE to a notarytool keychain profile"
+  notary=(--keychain-profile "$NOTARY_PROFILE")
+fi
 [ -z "$(git status --porcelain)" ] || fail "commit or stash your changes first"
 commit="$(git rev-parse HEAD)"
 [ -n "$(git branch -r --contains "$commit")" ] || fail "push this commit first"
@@ -32,11 +40,12 @@ VERSION="$version" ./scripts/bundle.sh
 # opens without a warning even on a Mac that's offline.
 result="$(mktemp)"
 trap 'rm -f "$result"' EXIT
-xcrun notarytool submit build/Reach.zip --keychain-profile "$NOTARY_PROFILE" --wait --output-format json > "$result"
+xcrun notarytool submit build/Reach.zip "${notary[@]}" --wait --output-format json > "$result"
 status="$(plutil -extract status raw "$result")"
 if [ "$status" != "Accepted" ]; then
   id="$(plutil -extract id raw "$result")"
-  fail "notarization came back $status. Details: xcrun notarytool log $id --keychain-profile $NOTARY_PROFILE"
+  xcrun notarytool log "$id" "${notary[@]}" >&2 || true
+  fail "notarization came back $status"
 fi
 xcrun stapler staple build/Reach.app
 spctl --assess --type execute --verbose=2 build/Reach.app
