@@ -1,7 +1,32 @@
 import AppKit
+import Carbon.HIToolbox
 import CryptoKit
 import Network
 import ReachCore
+
+/// Why this Mac's typing can't be forwarded. The tap still gets the pointer in each
+/// case, so taking control anyway would send the mouse to the shared Mac and leave the
+/// keyboard here.
+enum KeyboardBlock: Equatable {
+    /// Reach isn't allowed under Input Monitoring.
+    case notAllowed
+    /// Allowed, but no key presses arrive. macOS applies a new grant when the app reopens.
+    case notArriving
+    /// Another app holds the keyboard for a password field (secure input).
+    case secureInput(holder: String?)
+
+    var message: String {
+        switch self {
+        case .notAllowed:
+            return "Reach can't see your keyboard, so control stays here. Allow Reach under Input Monitoring in Privacy & Security, then quit and reopen it"
+        case .notArriving:
+            return "Reach can't see your keyboard, so control stays here. Quit and reopen Reach"
+        case .secureInput(let holder):
+            let app = holder ?? "Another app"
+            return "\(app) is holding the keyboard for a password field, so control stays here. Click out of that field, then double-tap right ⌘ again"
+        }
+    }
+}
 
 enum Target: Equatable {
     case service(String)
@@ -60,6 +85,7 @@ final class Sender {
         var text: String
         var connected: Bool
         var active: Bool
+        var blocked: KeyboardBlock?
     }
 
     private let masterKey: SymmetricKey
@@ -88,6 +114,8 @@ final class Sender {
     // Tap thread only.
     private var doubleTap = DoubleTap()
     private var anchor = CGPoint.zero
+    private var watch = KeyboardWatch(hidKeyDowns: 0)
+    private var watchdog: CFRunLoopTimer?
 
     init(masterKey: SymmetricKey, name: String,
          onStatus: @escaping (Status) -> Void,
@@ -242,6 +270,12 @@ final class Sender {
         return cipher != nil
     }
 
+    private var isActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return active
+    }
+
     private var isStopped: Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -254,9 +288,13 @@ final class Sender {
         link.send(cipher.seal(message))
     }
 
-    private func report(_ text: String) {
+    private func report(_ text: String, blocked: KeyboardBlock? = nil) {
+        // Say it before the first attempt too, not only once taking control has failed.
+        let text = blocked == nil && !CGPreflightListenEventAccess()
+            ? "\(text). Allow Reach under Input Monitoring in Privacy & Security to forward typing"
+            : text
         lock.lock()
-        let status = Status(text: text, connected: cipher != nil, active: active)
+        let status = Status(text: text, connected: cipher != nil, active: active, blocked: blocked)
         lock.unlock()
         DispatchQueue.main.async { self.onStatus(status) }
     }
@@ -278,7 +316,9 @@ final class Sender {
         var told = false
         while created == nil {
             if isStopped { return }
-            created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+            // At the HID level, ahead of other apps' session taps, so a key remapper
+            // can't take the keys first.
+            created = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
                                         eventsOfInterest: mask, callback: tapCallback, userInfo: refcon)
             if created == nil {
                 if !told {
@@ -290,6 +330,7 @@ final class Sender {
         }
         guard let tap = created else { return }
         if told { report("Ready. Pick the shared Mac in this menu") }
+        watch = KeyboardWatch(hidKeyDowns: Self.hidKeyDowns())
 
         lock.lock()
         self.tap = tap
@@ -309,6 +350,7 @@ final class Sender {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return Unmanaged.passUnretained(event)
         }
+        if type == .keyDown || type == .keyUp { watch.sawKey() }
         if doubleTap.feed(type, event) {
             toggle()
             return nil
@@ -323,13 +365,14 @@ final class Sender {
     }
 
     private func toggle() {
+        let block = keyboardBlock()
         lock.lock()
         let connected = cipher != nil
         let wasActive = active
         if active {
             active = false
             sendLocked(.deactivate)
-        } else if connected {
+        } else if connected, block == nil {
             active = true
             sendLocked(.activate)
         }
@@ -341,14 +384,68 @@ final class Sender {
             Self.captureCursor(&anchor)
             Self.play("Tink")
             report("Controlling \(peer). Double-tap right ⌘ to come back")
+            watchKeyboard()
         } else if wasActive {
             Self.releaseCursor()
             Self.play("Pop")
             report("Connected to \(peer). Double-tap right ⌘ to take control")
+        } else if connected, let block {
+            Self.play("Funk")
+            report(block.message, blocked: block)
         } else {
             Self.play("Funk")
             report("Not connected to the shared Mac yet")
         }
+    }
+
+    // MARK: Keyboard check
+
+    /// Why typing can't be forwarded right now, if it can't. Tap thread only.
+    private func keyboardBlock() -> KeyboardBlock? {
+        if IsSecureEventInputEnabled() { return .secureInput(holder: Self.secureInputHolder()) }
+        guard watch.isBlind(hidKeyDowns: Self.hidKeyDowns()) else { return nil }
+        return CGPreflightListenEventAccess() ? .notArriving : .notAllowed
+    }
+
+    /// Keeps checking while in control: the first keys may only be typed now, and a
+    /// password prompt can take the keyboard at any moment.
+    private func watchKeyboard() {
+        if let watchdog { CFRunLoopTimerInvalidate(watchdog) }
+        let timer = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent() + 0.25, 0.25, 0, 0) { [weak self] timer in
+            guard let self, self.isActive else { return CFRunLoopTimerInvalidate(timer) }
+            guard let block = self.keyboardBlock() else { return }
+            CFRunLoopTimerInvalidate(timer)
+            self.handBack(block)
+        }
+        watchdog = timer
+        CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
+    }
+
+    private func handBack(_ block: KeyboardBlock) {
+        lock.lock()
+        let wasActive = active
+        if active {
+            active = false
+            sendLocked(.deactivate)
+        }
+        lock.unlock()
+        guard wasActive else { return }
+        Self.releaseCursor()
+        Self.play("Funk")
+        report(block.message, blocked: block)
+    }
+
+    /// Hardware key presses since the window server started, seen by a tap or not.
+    private static func hidKeyDowns() -> UInt32 {
+        CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown)
+    }
+
+    /// macOS's own record of who turned secure input on. It can name the wrong process
+    /// when a background app did it, so it's only ever shown as a hint.
+    private static func secureInputHolder() -> String? {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+              let pid = session["kCGSSessionSecureInputPID"] as? NSNumber else { return nil }
+        return NSRunningApplication(processIdentifier: pid.int32Value)?.localizedName
     }
 
     /// Trackpad gestures by raw event type (rotate, begin/end gesture, gesture, magnify,
