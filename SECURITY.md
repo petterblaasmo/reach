@@ -46,5 +46,23 @@ on GitHub, which reaches the maintainer privately.
 - While in control, Reach switches off system shortcuts on your own Mac with a
   private macOS call, and restores them afterwards. See
   [How it works](docs/how-it-works.md#system-shortcuts).
-- Reach makes no connections other than to the shared Mac. It has no analytics and no
-  update check.
+- Besides the shared Mac, Reach talks to one thing: GitHub, to look for a new release.
+  It sends nothing about you or your Mac beyond what any web request carries. Untick
+  **Update Automatically** in the menu and it makes no such requests. There are no
+  analytics.
+
+## Updates
+
+Reach installs new versions by itself, which makes the update path part of what you
+trust.
+
+- A download is installed only if it satisfies the code-signing requirement of the
+  copy that's running: the same bundle identifier, signed with the same Apple
+  Developer ID. The check is done by macOS's own code-signing API.
+- Neither GitHub's answer nor the download is trusted on its own. A release that was
+  tampered with, or swapped for another app, fails that check and is deleted.
+- The version is read from inside the signed app, so an older release can't be
+  passed off as an update.
+- What's left is the developer's signing certificate. Whoever holds it can ship an
+  update to everyone with automatic updates on.
+- A copy you built yourself isn't signed with a Developer ID and never updates itself.

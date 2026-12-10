@@ -83,6 +83,16 @@ Reach adds well under a millisecond, so lag comes from the network. Wi-Fi is usu
 fine but spikes when it's busy. Ethernet, or a Thunderbolt cable between the Macs
 (it shows up as Thunderbolt Bridge), takes it away.
 
+## Reach doesn't update itself
+
+- **Update Automatically** needs a tick in Reach's menu.
+- Reach has to be somewhere it can replace itself, which the Applications folder is
+  for an administrator. If you opened it straight from Downloads, or your account
+  isn't an administrator, choose **Check for Updates…**: it says what stopped it and
+  offers the download page.
+- A copy you built yourself doesn't update, and doesn't show the two menu items.
+- Version 0.1.0 has no updater. Install a newer version by hand once.
+
 ## Still stuck?
 
 [Open an issue](https://github.com/petterblaasmo/reach/issues) with your macOS

@@ -39,6 +39,27 @@ The script:
 
 Add `DRAFT=1` to look the release over before it's public, then publish it on GitHub.
 
+## A release reaches everyone
+
+Every copy of Reach with **Update Automatically** on installs a published release
+within about six hours, without asking. So:
+
+- Try the build on two Macs before publishing. `DRAFT=1` exists for this.
+- The file must stay named `Reach.zip`, and the version must be higher than the last.
+  Copies in the field ignore anything else.
+- Drafts and pre-releases aren't picked up.
+- If a release turns out bad, publish a fixed one with a higher version. Deleting the
+  bad release stops further installs but doesn't roll anyone back.
+
+To watch a copy update without publishing anything, point it at a feed of your own:
+
+```sh
+open -n --env REACH_UPDATE_FEED=file:///path/to/latest.json /Applications/Reach.app
+```
+
+where `latest.json` has the shape of GitHub's answer:
+`{"tag_name": "v1.2.3", "assets": [{"name": "Reach.zip", "browser_download_url": "file:///path/to/Reach.zip"}]}`.
+
 ## Versions
 
 `MAJOR.MINOR.PATCH`. Raise the minor version when the wire format changes, since
@@ -50,3 +71,7 @@ release notes.
 macOS ties the Accessibility and Input Monitoring grants to who signed the app. As
 long as releases are signed with the same Developer ID, people keep their permissions
 when they update. Change it and everyone has to allow Reach again.
+
+It's also what updates are checked against. A release signed with another
+certificate, or with another bundle identifier, is refused by every copy already out
+there, and they'd have to be replaced by hand.
