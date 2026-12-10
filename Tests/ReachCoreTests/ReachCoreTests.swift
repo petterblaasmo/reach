@@ -32,6 +32,31 @@ final class ReachCoreTests: XCTestCase {
         XCTAssertTrue(wrapped.isBlind(hidKeyDowns: 1))
     }
 
+    func testVersionsCompareNumberByNumber() throws {
+        let v = { try XCTUnwrap(Version($0 as String)) }
+        XCTAssertLessThan(try v("0.9.0"), try v("0.10.0"))
+        XCTAssertLessThan(try v("1.2.3"), try v("1.2.4"))
+        XCTAssertLessThan(try v("1.2"), try v("1.2.1"))
+        XCTAssertEqual(try v("v1.2.0"), try v("1.2"))
+        XCTAssertEqual(try v("v0.3.1").description, "0.3.1")
+        for junk in ["", "v", "1..2", "1.2-beta", "latest", "1.-2", "１.２"] {
+            XCTAssertNil(Version(junk), junk)
+        }
+    }
+
+    func testReleaseIsReadFromGitHubsAnswer() throws {
+        let answer = Data("""
+        {"tag_name": "v0.3.0", "draft": false, "assets": [
+          {"name": "notes.txt", "browser_download_url": "https://example.com/notes.txt"},
+          {"name": "Reach.zip", "browser_download_url": "https://example.com/Reach.zip"}]}
+        """.utf8)
+        let release = try XCTUnwrap(Release(github: answer, asset: "Reach.zip"))
+        XCTAssertEqual(release.version, Version("0.3.0"))
+        XCTAssertEqual(release.download.absoluteString, "https://example.com/Reach.zip")
+        XCTAssertNil(Release(github: answer, asset: "Other.zip"))
+        XCTAssertNil(Release(github: Data(#"{"message": "API rate limit exceeded"}"#.utf8), asset: "Reach.zip"))
+    }
+
     func testMessagesRoundTrip() {
         for m in samples {
             XCTAssertEqual(Message.decode(m.encode()), m)

@@ -22,6 +22,7 @@ it came from that Mac's own keyboard and trackpad.
 | `Sources/ReachCore/Crypto.swift` | Key stretching and the per-connection cipher |
 | `Sources/ReachCore/Link.swift` | A TCP connection carrying length-prefixed frames |
 | `Sources/ReachCore/KeyboardWatch.swift` | Notices when macOS keeps key presses from the tap |
+| `Sources/ReachCore/Updater.swift` | Finds, checks and swaps in a newer release |
 | `Sources/Reach/Sender.swift` | Event tap, double-tap detection, connection to the shared Mac |
 | `Sources/Reach/Receiver.swift` | Listener, sessions, who is in control |
 | `Sources/Reach/EventPoster.swift` | Turns messages back into input on the shared Mac |
@@ -89,6 +90,28 @@ belongs to macOS, which is why gestures need the same major version on both Macs
 Any number of senders can be connected. `activate` from one makes it the controller;
 if another was in control, it gets `revoked` with the new controller's name and gives
 its Mac its input back. Messages from anyone but the controller are ignored.
+
+## Updates
+
+Fifteen seconds after it opens, and every six hours after that, Reach asks GitHub's
+API for the repository's latest release. If its version is higher than the running
+one, `Updater`:
+
+1. downloads `Reach.zip` into a temporary folder on the same volume as the app,
+2. unpacks it with `tar`, which refuses entries that would land outside that folder,
+3. checks the unpacked app against the running copy's *designated requirement*: the
+   same bundle identifier and the same Developer ID. This is the only thing that
+   makes a download trusted,
+4. reads the version from inside that signed app and makes sure it really is newer,
+5. swaps it into place with a single rename and reopens Reach.
+
+The swap waits until nobody is in control through this Mac and no dialog is open,
+because reopening drops the connection for a second. Anything that fails a check is
+deleted, and the next round starts from scratch.
+
+A copy that isn't signed with a Developer ID, such as one built from source, has no
+developer to hold a download to. It doesn't check at all, and the two menu items are
+hidden.
 
 ## The connection
 

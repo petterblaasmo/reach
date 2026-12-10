@@ -38,6 +38,8 @@ like the keyboard is plugged straight in.
 - **Encrypted.** Nobody else on the network can read your keystrokes or type on the
   shared Mac.
 - **Small.** One menu bar app, no dependencies, no account, no server.
+- **Keeps itself current.** New versions install by themselves when nobody is in
+  control. You can switch that off in the menu.
 
 ## Install
 
@@ -47,6 +49,11 @@ like the keyboard is plugged straight in.
 
 Reach is signed and notarized, so it opens like any other app. It needs macOS 13 or
 later and runs on both Apple Silicon and Intel.
+
+After that it updates itself: a few times a day it asks GitHub for the newest release
+and installs it when nobody is in control. An update is only installed if it's signed
+by the same developer as the copy you have. **Update Automatically** in the menu
+turns this off, and **Check for Updates…** does it on request.
 
 ## Set up
 
