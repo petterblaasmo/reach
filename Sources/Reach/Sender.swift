@@ -103,6 +103,8 @@ final class Sender {
     private var tap: CFMachPort?
     private var tapLoop: CFRunLoop?
     private var peerLabel = "the shared Mac"
+    /// The shared Mac said it takes `.clipboard`, so pastes and fn+space are handled.
+    private var canPaste = false
 
     // Network queue only.
     private var target: Target?
@@ -116,6 +118,7 @@ final class Sender {
     private var anchor = CGPoint.zero
     private var watch = KeyboardWatch(hidKeyDowns: 0)
     private var watchdog: CFRunLoopTimer?
+    private var keptHere = Set<Int64>()
 
     init(masterKey: SymmetricKey, name: String,
          onStatus: @escaping (Status) -> Void,
@@ -200,7 +203,7 @@ final class Sender {
                 self.lock.lock()
                 self.link = link
                 self.cipher = session
-                self.sendLocked(.hello(name: self.name))
+                self.sendLocked(.hello(name: self.name, pastes: true))
                 self.lock.unlock()
                 self.helloSentAt = Date()
                 self.report("Connected to \(target.label). Double-tap right ⌘ to take control")
@@ -212,6 +215,10 @@ final class Sender {
             switch message {
             case .revoked(let by):
                 self.release("\(by) took over. Double-tap right ⌘ to take it back")
+            case .pasteReady:
+                self.lock.lock()
+                self.canPaste = true
+                self.lock.unlock()
             case nil:
                 link.cancel()
             default:
@@ -252,6 +259,7 @@ final class Sender {
         active = false
         link = nil
         cipher = nil
+        canPaste = false
         return wasActive
     }
 
@@ -355,13 +363,67 @@ final class Sender {
             toggle()
             return nil
         }
+        // Read before taking the lock: the pasteboard is another process.
+        let pasted = Self.isAppPaste(type, event) ? NSPasteboard.general.string(forType: .string) : nil
+        var tooLong = false
+        // Declared ahead of the unlock below, so it runs after it: report takes the lock.
+        defer {
+            if tooLong {
+                report("That paste was too long to send to \(peerLabelNow), so it got what's on its own clipboard")
+            }
+        }
         lock.lock()
         defer { lock.unlock() }
         guard active else { return Unmanaged.passUnretained(event) }
+        if canPaste, keepsHere(type, event) { return Unmanaged.passUnretained(event) }
         guard let message = Self.message(type, event) else { return nil }
         if case .move = message { pinCursor(event.location) }
+        if canPaste, let pasted {
+            if pasted.utf8.count <= Message.maxClipboardBytes {
+                // Same ordered link as the key, so it's on the clipboard before the ⌘V lands.
+                sendLocked(.clipboard(pasted))
+            } else {
+                tooLong = true
+            }
+        }
         sendLocked(message)
         return nil
+    }
+
+    private var peerLabelNow: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return peerLabel
+    }
+
+    /// fn, and space while fn is down, stay on this Mac so a dictation app here (Snakk
+    /// listens for fn+space) records with this Mac's microphone; its paste then follows
+    /// as `.clipboard`. fn isn't forwarded either: pressed alone on the shared Mac it
+    /// would open the emoji picker. Other keys still carry the fn flag across, so
+    /// fn+arrow and fn+delete work there. Tap thread only, under `lock`.
+    private func keepsHere(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        let code = event.getIntegerValueField(.keyboardEventKeycode)
+        switch type {
+        case .flagsChanged:
+            return code == kVK_Function
+        case .keyDown:
+            guard code == kVK_Space, event.flags.contains(.maskSecondaryFn) || keptHere.contains(code) else { return false }
+            keptHere.insert(code)
+            return true
+        case .keyUp:
+            return keptHere.remove(code) != nil
+        default:
+            return false
+        }
+    }
+
+    /// ⌘V posted by an app on this Mac, not typed: typed keys carry no process id. A
+    /// typed ⌘V pastes the shared Mac's own clipboard, as before.
+    private static func isAppPaste(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        type == .keyDown
+            && event.getIntegerValueField(.keyboardEventKeycode) == kVK_ANSI_V
+            && event.flags.contains(.maskCommand)
+            && event.getIntegerValueField(.eventSourceUnixProcessID) != 0
     }
 
     private func toggle() {
