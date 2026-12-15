@@ -1,5 +1,5 @@
+import AppKit
 import CryptoKit
-import Foundation
 import Network
 import ReachCore
 
@@ -117,8 +117,9 @@ final class Receiver {
             return session.link.cancel()
         }
         guard session.name != nil else {
-            guard case .hello(let name) = message else { return session.link.cancel() }
+            guard case .hello(let name, let pastes) = message else { return session.link.cancel() }
             session.name = name
+            if pastes { session.send(.pasteReady) }
             note = nil
             return report()
         }
@@ -137,7 +138,13 @@ final class Receiver {
                 controller = nil
                 report()
             }
-        case .hello, .revoked:
+        case .clipboard(let text):
+            // Set here, on the queue, so it's in place before the ⌘V behind it is posted.
+            if controller === session {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
+        case .hello, .revoked, .pasteReady:
             break
         default:
             if controller === session { poster.handle(message) }

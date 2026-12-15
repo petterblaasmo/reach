@@ -42,7 +42,7 @@ final class EventPoster {
             event.location = cursor
             if let now = CGEvent(source: nil)?.timestamp { event.timestamp = now }
             event.post(tap: .cghidEventTap)
-        case .hello, .activate, .deactivate, .revoked:
+        case .hello, .activate, .deactivate, .revoked, .pasteReady, .clipboard:
             break
         }
     }
