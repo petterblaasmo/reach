@@ -81,6 +81,7 @@ allowing them.
 | Double-tap right ⌘ again | Back to your own Mac (*Pop*) |
 | Someone else double-taps | They take over and your Mac gets its input back |
 | *Funk* | Control couldn't be taken. The menu bar icon says why |
+| fn + space | Stays on your Mac, so a dictation app like Snakk records with your own mic. When it pastes, the text lands on the shared Mac |
 
 ## Latency
 
@@ -110,6 +111,9 @@ to report a problem.
 - Trackpad gestures are replayed as recorded, so both Macs need the same major macOS
   version for them. Everything else works across versions.
 - Media keys (volume, brightness) still act on your own Mac.
+- fn and fn + space stay on your own Mac while you're in control. When a dictation app
+  pastes, the text is sent along and stays on the shared Mac's clipboard. Pastes up to
+  16 000 characters, text only. Both Macs need a version with this.
 - While a password field has the keyboard on *your* Mac, macOS keeps key presses to
   itself. Reach won't take control then and tells you which app is holding it.
 - Reach turns off your own Mac's system shortcuts while you're in control, so they
