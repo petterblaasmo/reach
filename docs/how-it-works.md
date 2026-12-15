@@ -40,10 +40,27 @@ see input. Every event passes through its callback:
   whether it completes a double-tap of right ⌘: two clean taps within 350 ms, with no
   other key, click or scroll in between, so ordinary ⌘ shortcuts never trigger it.
 - **In control:** the event is turned into a `Message`, sent, and swallowed, so your
-  own Mac doesn't react to it.
+  own Mac doesn't react to it. Two exceptions when the shared Mac supports pasting
+  (below): fn, and space while fn is down, stay on your Mac.
 
 Input is sent as raw facts: key codes, pointer deltas, modifier flags. The shared Mac
 turns key codes into characters with its own keyboard layout.
+
+### Dictation and app pastes
+
+A dictation app such as Snakk records on fn+space, then pastes by putting the text on
+the clipboard and posting ⌘V. While you're in control:
+
+- fn and fn+space stay on your Mac, so the app records with your Mac's microphone. fn
+  alone isn't forwarded, since on the shared Mac it would open the emoji picker; other
+  keys still carry the fn flag across, so fn+arrow works there.
+- A ⌘V that an app posted (it carries a process id, typed keys don't) is sent with
+  your clipboard's text in front of it, on the same ordered connection, so the text is
+  on the shared Mac's clipboard before the ⌘V lands. A ⌘V you type pastes the shared
+  Mac's own clipboard, as before.
+
+Both only happen once the shared Mac has said it supports them (`pasteReady`), so a
+newer Mac controlling an older one behaves as before.
 
 The pointer on your own Mac is detached from the mouse while you're in control and
 put back if it drifts, so it's where you left it when you return.
@@ -161,7 +178,7 @@ below, all little-endian.
 
 | Tag | Message | Fields |
 |---|---|---|
-| 1 | `hello` | name |
+| 1 | `hello` | name, then 1 if the sender can send `clipboard` (older receivers ignore it) |
 | 2 | `activate` | |
 | 3 | `deactivate` | |
 | 4 | `move` | dx, dy (Float32) |
@@ -171,5 +188,7 @@ below, all little-endian.
 | 8 | `modifiers` | key code, modifier flags |
 | 9 | `revoked` | name of the new controller |
 | 10 | `gesture` | serialized `CGEvent` |
+| 11 | `pasteReady` | none. Receiver → sender, only to senders whose `hello` said they paste |
+| 12 | `clipboard` | UTF-8 text, up to 16 000 bytes |
 
 Unknown tags and truncated messages are rejected.

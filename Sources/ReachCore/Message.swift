@@ -3,7 +3,9 @@ import Foundation
 /// Everything that crosses the wire. Input is sent as raw facts (key codes, deltas,
 /// flags), so the shared Mac translates keys with its own keyboard layout.
 public enum Message: Equatable {
-    case hello(name: String)
+    /// `pastes`: the sender can hand over its clipboard (`.clipboard`). It travels as a
+    /// trailing byte that older receivers never read, so they still accept the hello.
+    case hello(name: String, pastes: Bool = false)
     /// Sender takes control (double-tapped right ⌘).
     case activate
     /// Sender gives control back; the receiver releases anything still held.
@@ -19,12 +21,22 @@ public enum Message: Equatable {
     /// serialized CGEvent. Gestures have no public API to build them from parts, so the
     /// event itself is replayed. Both Macs need the same major macOS version.
     case gesture(Data)
+    /// Receiver → sender, only to a sender whose hello said it pastes: this Mac takes
+    /// `.clipboard`. Older senders would treat an unknown message as a broken link.
+    case pasteReady
+    /// Text an app on the sender's Mac just pasted (a dictation app, say), to put on this
+    /// Mac's clipboard ahead of the ⌘V that follows it.
+    case clipboard(String)
+
+    /// The most UTF-8 bytes `.clipboard` carries; a sealed frame must fit `Wire.maxFrame`.
+    public static let maxClipboardBytes = 16_000
 
     public func encode() -> Data {
         var w = Writer()
         switch self {
-        case .hello(let name):
+        case .hello(let name, let pastes):
             w.u8(1); w.string(name)
+            if pastes { w.u8(1) }
         case .activate:
             w.u8(2)
         case .deactivate:
@@ -43,6 +55,11 @@ public enum Message: Equatable {
             w.u8(9); w.string(by)
         case .gesture(let data):
             w.u8(10); w.int(UInt16(clamping: data.count)); w.bytes(data.prefix(Int(UInt16.max)))
+        case .pasteReady:
+            w.u8(11)
+        case .clipboard(let text):
+            let bytes = Data(text.utf8.prefix(Self.maxClipboardBytes))
+            w.u8(12); w.int(UInt16(bytes.count)); w.bytes(bytes)
         }
         return w.data
     }
@@ -52,7 +69,8 @@ public enum Message: Equatable {
         guard let tag = r.u8() else { return nil }
         switch tag {
         case 1:
-            return r.string().map { .hello(name: $0) }
+            guard let name = r.string() else { return nil }
+            return .hello(name: name, pastes: r.u8() == 1)
         case 2:
             return .activate
         case 3:
@@ -79,6 +97,11 @@ public enum Message: Equatable {
         case 10:
             guard let n = r.int(UInt16.self), let bytes = r.bytes(Int(n)) else { return nil }
             return .gesture(bytes)
+        case 11:
+            return .pasteReady
+        case 12:
+            guard let n = r.int(UInt16.self), let bytes = r.bytes(Int(n)) else { return nil }
+            return .clipboard(String(decoding: bytes, as: UTF8.self))
         default:
             return nil
         }

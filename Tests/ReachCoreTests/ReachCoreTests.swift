@@ -17,6 +17,8 @@ final class ReachCoreTests: XCTestCase {
         .modifiers(code: 54, flags: 0x0010_0110),
         .revoked(by: "Harald"),
         .gesture(Data((0..<600).map { UInt8($0 % 256) })),
+        .pasteReady,
+        .clipboard("Hei på deg 👋"),
     ]
 
     func testKeyboardWatchNoticesKeysTheTapNeverGets() {
@@ -78,6 +80,24 @@ final class ReachCoreTests: XCTestCase {
         XCTAssertEqual(copy.getIntegerValueField(.scrollWheelEventScrollPhase), 2)
     }
 
+    /// Older Reach builds read the hello as tag + name and nothing more, so the trailing
+    /// paste byte has to leave that reading intact in both directions.
+    func testHelloStaysReadableAcrossVersions() {
+        let new = Message.hello(name: "Petter", pastes: true).encode()
+        let old = Message.hello(name: "Petter").encode()
+        XCTAssertEqual(new.dropLast(), old)
+        XCTAssertEqual(Message.decode(new), .hello(name: "Petter", pastes: true))
+        XCTAssertEqual(Message.decode(old), .hello(name: "Petter", pastes: false))
+    }
+
+    /// The largest clipboard still fits a frame once sealed, so the receiver never
+    /// hangs up on it.
+    func testLargestClipboardFitsAFrame() {
+        let cipher = SessionCipher(master: Self.key, challenge: Keys.randomChallenge(), role: .sender)
+        let frame = cipher.seal(.clipboard(String(repeating: "ø", count: Message.maxClipboardBytes)))
+        XCTAssertLessThanOrEqual(frame.count, Wire.maxFrame)
+    }
+
     func testTruncatedMessagesAreRejected() {
         for m in samples {
             let data = m.encode()
@@ -137,7 +157,7 @@ final class ReachCoreTests: XCTestCase {
             link.onReady = { link.send(challenge) }
             link.onFrame = { frame in
                 switch cipher.open(frame) {
-                case .hello(let name):
+                case .hello(let name, _):
                     hello = name
                 case .move:
                     latencies.append(Double(DispatchTime.now().uptimeNanoseconds - sentAt.removeFirst()) / 1e6)
