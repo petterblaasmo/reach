@@ -29,14 +29,17 @@ Mac on your network. Double-tap again and you're back on your own.
 
 A Mac that several people use but nobody sits at: the one driving the big screen in
 the meeting room, a build machine, a studio Mac. You look at its own screen, so Reach
-sends no video. It sends only your input, a few bytes per event, which is why it feels
-like the keyboard is plugged straight in.
+only has to send your input, a few bytes per event, which is why it feels like the
+keyboard is plugged straight in. And when you're not in the room, it can show you the
+screen too.
 
 - **One gesture.** Double-tap right ⌘ to take control, double-tap to come back.
 - **Everyone can connect at once.** Whoever double-tapped last is in control; the
   shared Mac's menu bar shows who that is.
 - **The whole trackpad.** Pinch, rotate, smart zoom and swipes come along, as do
   ⌘-Tab, Mission Control, Spotlight and screenshots.
+- **The screen, when you're elsewhere.** Open a window with the shared Mac's screen, if
+  that Mac allows it. Nothing is captured or sent unless someone has it open.
 - **Encrypted.** Nobody else on the network can read your keystrokes or type on the
   shared Mac.
 - **Small.** One menu bar app, no dependencies, no account, no server.
@@ -81,7 +84,21 @@ allowing them.
 | Double-tap right ⌘ again | Back to your own Mac (*Pop*) |
 | Someone else double-taps | They take over and your Mac gets its input back |
 | *Funk* | Control couldn't be taken. The menu bar icon says why |
+| **Show Shared Mac's Screen** in the menu | Opens a window with its screen. See [below](#see-the-screen) |
 | fn + space | Stays on your Mac, so a dictation app like Snakk records with your own mic. When it pastes, the text lands on the shared Mac |
+
+## See the screen
+
+1. On the shared Mac, tick **Let Others See This Screen** in Reach's menu and allow
+   Reach under Screen Recording. It's off until someone does this.
+2. On your Mac, choose **Show Shared Mac's Screen**. Double-tap right ⌘ to take control,
+   as always.
+
+The shared Mac's menu bar says who is watching. Close the window and nothing more is
+sent.
+
+Away from that network, connect both Macs with a VPN such as Tailscale and use
+**Connect to address…** with the shared Mac's name or address there.
 
 ## Latency
 
@@ -95,6 +112,10 @@ network:
 | Ethernet | about 1 ms |
 | Same Wi-Fi | 2–5 ms, with occasional spikes |
 
+The screen comes at up to 1440p and 60 pictures a second. Compressing and unpacking a
+picture adds 10–20 ms to the network's share. On a line that can't keep up you get fewer
+pictures, not older ones.
+
 ## Security
 
 Traffic is encrypted with ChaCha20-Poly1305. The keys come from the shared key and
@@ -102,7 +123,8 @@ are different for every connection, and replayed traffic is rejected. A Mac with
 the key can connect to the port, but it can't read your input or send any, and is
 dropped.
 
-The shared key is the whole lock: anyone who has it can type on the shared Mac.
+The shared key is the whole lock: anyone who has it can type on the shared Mac, and
+see its screen if that's turned on.
 [SECURITY.md](SECURITY.md) says what Reach does and doesn't protect against, and how
 to report a problem.
 
@@ -110,6 +132,10 @@ to report a problem.
 
 - Trackpad gestures are replayed as recorded, so both Macs need the same major macOS
   version for them. Everything else works across versions.
+- The screen view shows the main display, without sound. It can't show the login window
+  or a locked screen. Up to 20 Mbit/s while things move, nothing while they don't.
+- macOS asks again now and then, about once a month, whether Reach may record the shared
+  Mac's screen.
 - Media keys (volume, brightness) still act on your own Mac.
 - fn and fn + space stay on your own Mac while you're in control. When a dictation app
   pastes, the text is sent along and stays on the shared Mac's clipboard. Pastes up to
@@ -129,6 +155,7 @@ The menu bar icon's first line says what Reach is waiting for. The usual suspect
 | A warning icon and "Reach can't see your keyboard" | Allow Reach under Input Monitoring, then quit and reopen it |
 | "No shared Mac found on this network" | Allow Local Network access, or use **Connect to address…** |
 | "…rejected the shared key" | Set the same key on both Macs |
+| **Show Shared Mac's Screen** is greyed out | Tick **Let Others See This Screen** on the shared Mac, and update Reach on both |
 | Nothing moves on the shared Mac | Allow Reach under Accessibility there, then quit and reopen it |
 
 More in [Troubleshooting](docs/troubleshooting.md).

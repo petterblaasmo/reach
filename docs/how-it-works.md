@@ -21,11 +21,15 @@ it came from that Mac's own keyboard and trackpad.
 | `Sources/ReachCore/Message.swift` | Everything that crosses the wire, and its binary encoding |
 | `Sources/ReachCore/Crypto.swift` | Key stretching and the per-connection cipher |
 | `Sources/ReachCore/Link.swift` | A TCP connection carrying length-prefixed frames |
+| `Sources/ReachCore/Video.swift` | Compresses pictures and puts them back together |
+| `Sources/ReachCore/FramePacer.swift` | Decides when the line has room for a picture |
 | `Sources/ReachCore/KeyboardWatch.swift` | Notices when macOS keeps key presses from the tap |
 | `Sources/ReachCore/Updater.swift` | Finds, checks and swaps in a newer release |
 | `Sources/Reach/Sender.swift` | Event tap, double-tap detection, connection to the shared Mac |
 | `Sources/Reach/Receiver.swift` | Listener, sessions, who is in control |
 | `Sources/Reach/EventPoster.swift` | Turns messages back into input on the shared Mac |
+| `Sources/Reach/ScreenFeed.swift` | Captures the shared Mac's screen for one viewer |
+| `Sources/Reach/Viewer.swift` | The window that shows it |
 | `Sources/Reach/SystemShortcuts.swift` | Switches the local Mac's system shortcuts off while in control |
 | `Sources/Reach/App.swift` | Menu bar item, settings, permission prompts |
 
@@ -108,6 +112,39 @@ Any number of senders can be connected. `activate` from one makes it the control
 if another was in control, it gets `revoked` with the new controller's name and gives
 its Mac its input back. Messages from anyone but the controller are ignored.
 
+## Showing the screen
+
+The viewer opens a connection of its own, to the same port and with the same handshake,
+and starts it with `watch` instead of `hello`. That keeps pictures out of the way of key
+presses, and one connection per picture stream leaves room for others than the whole
+screen later. A connection that watches can't control anything.
+
+```
+ shared Mac                                                         your Mac
+ capture ─▶ newest picture ─▶ HEVC ─▶ videoPart, videoPart… ─────▶ decode and show
+                   ▲                                                    │
+                   └── room for another? ◀──── pictureArrived ◀─────────┘
+```
+
+- **Capture** is ScreenCaptureKit, scaled down to at most the number of pixels in
+  1440p. It only delivers a picture when something changed.
+- **Compression** is the media engine's HEVC, or H.264 on a Mac without it, with nothing
+  that holds a picture back. Only the first picture stands alone; TCP loses nothing, so
+  the rest can build on the one before.
+- **Pacing.** A picture waiting in a network queue is old when it arrives. So the viewer
+  confirms each one, which tells `FramePacer` how long the line takes when it's empty
+  and how much it delivers. When there's no room, new pictures replace the one that's
+  waiting instead of joining a queue. On a simulated 6 Mbit/s line that's the difference
+  between 0.15 and 22 seconds of delay.
+- **Touch-ups.** Pictures of things that move are a little soft, and a screen that then
+  stands still sends no new one. The last picture is therefore sent again four times, and
+  each adds detail. After that nothing is sent until something changes.
+- **A covered window.** Pictures aren't confirmed while the window is minimized or
+  covered, so the shared Mac stops sending until it's back.
+
+Every viewer gets a capture and an encoder of their own, since their lines differ. All of
+it goes away with the window.
+
 ## Updates
 
 Fifteen seconds after it opens, and every six hours after that, Reach asks GitHub's
@@ -122,8 +159,8 @@ one, `Updater`:
 4. reads the version from inside that signed app and makes sure it really is newer,
 5. swaps it into place with a single rename and reopens Reach.
 
-The swap waits until nobody is in control through this Mac and no dialog is open,
-because reopening drops the connection for a second. Anything that fails a check is
+The swap waits until nobody is in control through this Mac or watching a screen, and no
+dialog is open, because reopening drops the connection for a second. Anything that fails a check is
 deleted, and the next round starts from scratch.
 
 A copy that isn't signed with a Developer ID, such as one built from source, has no
@@ -152,7 +189,8 @@ most.
 1. The receiver sends a random 32-byte challenge, unencrypted.
 2. Both sides derive two session keys from the shared key and the challenge, one for
    each direction.
-3. The sender sends `hello` with the person's name, sealed. If the receiver can't
+3. The sender sends `hello` (or `watch`, to see the screen) with the person's name,
+   sealed. If the receiver can't
    open it, the keys differ and it hangs up. A peer that hasn't said `hello` within
    5 seconds is dropped.
 
@@ -178,7 +216,7 @@ below, all little-endian.
 
 | Tag | Message | Fields |
 |---|---|---|
-| 1 | `hello` | name, then 1 if the sender can send `clipboard` (older receivers ignore it) |
+| 1 | `hello` | name, then 1 if the sender can send `clipboard`, then 1 if it can show the screen (older receivers ignore both) |
 | 2 | `activate` | |
 | 3 | `deactivate` | |
 | 4 | `move` | dx, dy (Float32) |
@@ -190,5 +228,10 @@ below, all little-endian.
 | 10 | `gesture` | serialized `CGEvent` |
 | 11 | `pasteReady` | none. Receiver → sender, only to senders whose `hello` said they paste |
 | 12 | `clipboard` | UTF-8 text, up to 16 000 bytes |
+| 13 | `screen` | 1 if the screen can be seen. Receiver → sender, only to senders whose `hello` said they can show it, and to a viewer that's turned away |
+| 14 | `watch` | name |
+| 15 | `videoFormat` | codec (1 HEVC, 2 H.264), count, then each parameter set with its length (UInt16) |
+| 16 | `videoPart` | 1 if it's the picture's last part, then up to 16 000 bytes |
+| 17 | `pictureArrived` | |
 
 Unknown tags and truncated messages are rejected.
