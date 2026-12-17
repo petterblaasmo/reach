@@ -121,7 +121,9 @@ final class VideoEncoder {
             kVTCompressionPropertyKey_ExpectedFrameRate: 60,
             kVTCompressionPropertyKey_AverageBitRate: bitsPerSecond,
             kVTCompressionPropertyKey_ColorPrimaries: kCVImageBufferColorPrimaries_ITU_R_709_2,
-            kVTCompressionPropertyKey_TransferFunction: kCVImageBufferTransferFunction_ITU_R_709_2,
+            // sRGB is what screens are drawn in. Video's usual 709 curve is read back
+            // differently from how capture writes it, and mid-tones end up too light.
+            kVTCompressionPropertyKey_TransferFunction: kCVImageBufferTransferFunction_sRGB,
             kVTCompressionPropertyKey_YCbCrMatrix: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
         ]
         // One at a time: an encoder that lacks one of them still takes the others.
