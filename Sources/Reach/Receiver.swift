@@ -117,7 +117,7 @@ final class Receiver {
             return session.link.cancel()
         }
         guard session.name != nil else {
-            guard case .hello(let name, let pastes) = message else { return session.link.cancel() }
+            guard case .hello(let name, let pastes, _) = message else { return session.link.cancel() }
             session.name = name
             if pastes { session.send(.pasteReady) }
             note = nil
