@@ -151,6 +151,9 @@ final class VideoTests: XCTestCase {
             XCTAssertEqual(CMVideoFormatDescriptionGetDimensions(back).width, Int32(Self.width))
             XCTAssertEqual(CMVideoFormatDescriptionGetDimensions(back).height, Int32(Self.height))
             XCTAssertEqual(VideoFormat(back), format)
+            // Read with another curve than it was drawn in, the screen looks washed out.
+            XCTAssertEqual(CMFormatDescriptionGetExtension(back, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String,
+                           kCVImageBufferTransferFunction_sRGB as String)
         }
     }
 
