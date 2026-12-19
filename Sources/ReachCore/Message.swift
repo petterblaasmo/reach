@@ -3,9 +3,10 @@ import Foundation
 /// Everything that crosses the wire. Input is sent as raw facts (key codes, deltas,
 /// flags), so the shared Mac translates keys with its own keyboard layout.
 public enum Message: Equatable {
-    /// `pastes`: the sender can hand over its clipboard (`.clipboard`). It travels as a
-    /// trailing byte that older receivers never read, so they still accept the hello.
-    case hello(name: String, pastes: Bool = false)
+    /// `pastes`: the sender can hand over its clipboard (`.clipboard`). `views`: it can
+    /// show the shared Mac's screen. They travel as trailing bytes that older receivers
+    /// never read, so they still accept the hello.
+    case hello(name: String, pastes: Bool = false, views: Bool = false)
     /// Sender takes control (double-tapped right ⌘).
     case activate
     /// Sender gives control back; the receiver releases anything still held.
@@ -27,16 +28,31 @@ public enum Message: Equatable {
     /// Text an app on the sender's Mac just pasted (a dictation app, say), to put on this
     /// Mac's clipboard ahead of the ⌘V that follows it.
     case clipboard(String)
+    /// Receiver → sender, only to a sender whose hello said it views: whether this Mac
+    /// lets others see its screen. Sent again when that changes.
+    case screen(available: Bool)
+    /// Opens a connection that carries the screen, in place of `hello`. Pictures get
+    /// their own connection so a big one never holds up a key press.
+    case watch(name: String)
+    /// Receiver → viewer, ahead of the first picture and whenever the format changes.
+    case videoFormat(VideoFormat)
+    /// Receiver → viewer: a piece of a compressed picture, as many as it takes.
+    case videoPart(Data, last: Bool)
+    /// Viewer → receiver: a whole picture is here. `FramePacer` goes by these.
+    case pictureArrived
 
     /// The most UTF-8 bytes `.clipboard` carries; a sealed frame must fit `Wire.maxFrame`.
     public static let maxClipboardBytes = 16_000
+    /// The same for `.videoPart`.
+    static let maxVideoBytes = 16_000
 
     public func encode() -> Data {
         var w = Writer()
         switch self {
-        case .hello(let name, let pastes):
+        case .hello(let name, let pastes, let views):
             w.u8(1); w.string(name)
-            if pastes { w.u8(1) }
+            if pastes || views { w.bool(pastes) }
+            if views { w.bool(views) }
         case .activate:
             w.u8(2)
         case .deactivate:
@@ -60,6 +76,17 @@ public enum Message: Equatable {
         case .clipboard(let text):
             let bytes = Data(text.utf8.prefix(Self.maxClipboardBytes))
             w.u8(12); w.int(UInt16(bytes.count)); w.bytes(bytes)
+        case .screen(let available):
+            w.u8(13); w.bool(available)
+        case .watch(let name):
+            w.u8(14); w.string(name)
+        case .videoFormat(let format):
+            w.u8(15); w.u8(format.codec.rawValue); w.u8(UInt8(clamping: format.parameterSets.count))
+            for set in format.parameterSets.prefix(255) { w.int(UInt16(clamping: set.count)); w.bytes(set.prefix(Int(UInt16.max))) }
+        case .videoPart(let data, let last):
+            w.u8(16); w.bool(last); w.int(UInt16(clamping: data.count)); w.bytes(data.prefix(Int(UInt16.max)))
+        case .pictureArrived:
+            w.u8(17)
         }
         return w.data
     }
@@ -70,7 +97,7 @@ public enum Message: Equatable {
         switch tag {
         case 1:
             guard let name = r.string() else { return nil }
-            return .hello(name: name, pastes: r.u8() == 1)
+            return .hello(name: name, pastes: r.u8() == 1, views: r.u8() == 1)
         case 2:
             return .activate
         case 3:
@@ -102,6 +129,23 @@ public enum Message: Equatable {
         case 12:
             guard let n = r.int(UInt16.self), let bytes = r.bytes(Int(n)) else { return nil }
             return .clipboard(String(decoding: bytes, as: UTF8.self))
+        case 13:
+            return r.bool().map { .screen(available: $0) }
+        case 14:
+            return r.string().map { .watch(name: $0) }
+        case 15:
+            guard let codec = r.u8().flatMap(VideoFormat.Codec.init), let count = r.u8() else { return nil }
+            var sets: [Data] = []
+            for _ in 0..<count {
+                guard let n = r.int(UInt16.self), let set = r.bytes(Int(n)) else { return nil }
+                sets.append(set)
+            }
+            return .videoFormat(VideoFormat(codec: codec, parameterSets: sets))
+        case 16:
+            guard let last = r.bool(), let n = r.int(UInt16.self), let bytes = r.bytes(Int(n)) else { return nil }
+            return .videoPart(bytes, last: last)
+        case 17:
+            return .pictureArrived
         default:
             return nil
         }

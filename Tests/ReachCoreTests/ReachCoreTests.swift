@@ -19,6 +19,11 @@ final class ReachCoreTests: XCTestCase {
         .gesture(Data((0..<600).map { UInt8($0 % 256) })),
         .pasteReady,
         .clipboard("Hei på deg 👋"),
+        .screen(available: true),
+        .watch(name: "Petter"),
+        .videoFormat(VideoFormat(codec: .hevc, parameterSets: [Data([1, 2, 3]), Data([4])])),
+        .videoPart(Data((0..<900).map { UInt8($0 % 256) }), last: true),
+        .pictureArrived,
     ]
 
     func testKeyboardWatchNoticesKeysTheTapNeverGets() {
@@ -88,14 +93,23 @@ final class ReachCoreTests: XCTestCase {
         XCTAssertEqual(new.dropLast(), old)
         XCTAssertEqual(Message.decode(new), .hello(name: "Petter", pastes: true))
         XCTAssertEqual(Message.decode(old), .hello(name: "Petter", pastes: false))
+
+        // Receivers that know pasting but not viewing stop reading after the paste byte.
+        let viewing = Message.hello(name: "Petter", pastes: true, views: true).encode()
+        XCTAssertEqual(viewing.dropLast(), new)
+        XCTAssertEqual(Message.decode(viewing), .hello(name: "Petter", pastes: true, views: true))
+        XCTAssertEqual(Message.decode(Message.hello(name: "Petter", views: true).encode()),
+                       .hello(name: "Petter", pastes: false, views: true))
     }
 
-    /// The largest clipboard still fits a frame once sealed, so the receiver never
-    /// hangs up on it.
-    func testLargestClipboardFitsAFrame() {
+    /// The largest clipboard and the largest piece of a picture still fit a frame once
+    /// sealed, so the other end never hangs up on them.
+    func testLargestMessagesFitAFrame() {
         let cipher = SessionCipher(master: Self.key, challenge: Keys.randomChallenge(), role: .sender)
         let frame = cipher.seal(.clipboard(String(repeating: "ø", count: Message.maxClipboardBytes)))
         XCTAssertLessThanOrEqual(frame.count, Wire.maxFrame)
+        let part = cipher.seal(.videoPart(Data(count: Message.maxVideoBytes), last: false))
+        XCTAssertLessThanOrEqual(part.count, Wire.maxFrame)
     }
 
     func testTruncatedMessagesAreRejected() {
@@ -157,7 +171,7 @@ final class ReachCoreTests: XCTestCase {
             link.onReady = { link.send(challenge) }
             link.onFrame = { frame in
                 switch cipher.open(frame) {
-                case .hello(let name, _):
+                case .hello(let name, _, _):
                     hello = name
                 case .move:
                     latencies.append(Double(DispatchTime.now().uptimeNanoseconds - sentAt.removeFirst()) / 1e6)

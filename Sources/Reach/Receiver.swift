@@ -3,17 +3,24 @@ import CryptoKit
 import Network
 import ReachCore
 
-/// Runs on the shared Mac: accepts controllers, lets the one who activated last drive.
+/// Runs on the shared Mac: accepts controllers, lets the one who activated last drive,
+/// and shows the screen to those who ask when that's allowed.
 final class Receiver {
     struct Status {
         var text: String
         var controller: String?
+        var viewers: [String]
     }
 
     private final class Session {
         let link: Link
         let cipher: SessionCipher
         var name: String?
+        /// Its hello said it can show the screen, so it wants to know when it can.
+        var views = false
+        /// Opened with `watch`: it gets pictures and can't control anything.
+        var watches = false
+        var feed: ScreenFeed?
 
         init(link: Link, cipher: SessionCipher) {
             self.link = link
@@ -35,10 +42,12 @@ final class Receiver {
     private weak var controller: Session?
     private var stopped = false
     private var note: String?
+    private var showsScreen: Bool
 
-    init(masterKey: SymmetricKey, name: String, onStatus: @escaping (Status) -> Void) {
+    init(masterKey: SymmetricKey, name: String, showsScreen: Bool, onStatus: @escaping (Status) -> Void) {
         self.masterKey = masterKey
         self.name = name
+        self.showsScreen = showsScreen
         self.onStatus = onStatus
     }
 
@@ -46,12 +55,27 @@ final class Receiver {
         queue.async { self.listen() }
     }
 
+    /// Takes effect at once: whoever is watching is cut off when it's turned off.
+    func setShowsScreen(_ shows: Bool) {
+        queue.async {
+            // Reported either way: the status also says when the permission is missing.
+            defer { self.report() }
+            guard shows != self.showsScreen else { return }
+            self.showsScreen = shows
+            for session in self.sessions where session.views { session.send(.screen(available: shows)) }
+            if !shows { self.sessions.filter(\.watches).forEach(self.turnAway) }
+        }
+    }
+
     func stop() {
         queue.sync {
             stopped = true
             if controller != nil { poster.releaseAll() }
             listener?.cancel()
-            sessions.forEach { $0.link.cancel() }
+            sessions.forEach {
+                $0.feed?.stop()
+                $0.link.cancel()
+            }
             sessions.removeAll()
         }
     }
@@ -117,11 +141,25 @@ final class Receiver {
             return session.link.cancel()
         }
         guard session.name != nil else {
-            guard case .hello(let name, let pastes) = message else { return session.link.cancel() }
-            session.name = name
-            if pastes { session.send(.pasteReady) }
+            switch message {
+            case .hello(let name, let pastes, let views):
+                session.name = name
+                session.views = views
+                if pastes { session.send(.pasteReady) }
+                if views { session.send(.screen(available: showsScreen)) }
+            case .watch(let name):
+                session.name = name
+                session.watches = true
+                watch(session)
+            default:
+                return session.link.cancel()
+            }
             note = nil
             return report()
+        }
+        if session.watches {
+            if case .pictureArrived = message { session.feed?.pictureArrived() }
+            return
         }
         switch message {
         case .activate:
@@ -151,7 +189,35 @@ final class Receiver {
         }
     }
 
+    private func watch(_ session: Session) {
+        guard showsScreen else { return turnAway(session) }
+        let feed = ScreenFeed(send: { [weak self, weak session] message in
+            self?.queue.async {
+                // A picture may still be on its way here after the viewer was turned away.
+                guard let session, session.feed != nil else { return }
+                session.send(message)
+            }
+        }, onStopped: { [weak self, weak session] in
+            self?.queue.async {
+                guard let self, let session else { return }
+                self.turnAway(session)
+                self.report()
+            }
+        })
+        session.feed = feed
+        feed.start()
+    }
+
+    /// Says no and leaves it to the viewer to hang up, so the answer gets there.
+    private func turnAway(_ session: Session) {
+        session.feed?.stop()
+        session.feed = nil
+        session.send(.screen(available: false))
+    }
+
     private func drop(_ session: Session) {
+        session.feed?.stop()
+        session.feed = nil
         if controller === session {
             poster.releaseAll()
             controller = nil
@@ -161,19 +227,22 @@ final class Receiver {
     }
 
     private func report() {
-        let names = sessions.compactMap(\.name)
+        let names = sessions.filter { !$0.watches }.compactMap(\.name)
+        let viewers = sessions.filter { $0.feed != nil }.compactMap(\.name)
         let controllerName = controller?.name
         let text: String
         if let note {
             text = note
         } else if let controllerName {
-            text = "\(controllerName) is in control"
+            text = "\(controllerName) is in control" + (viewers.isEmpty ? "" : ". Watching the screen: \(viewers.joined(separator: ", "))")
+        } else if !viewers.isEmpty {
+            text = "Watching the screen: \(viewers.joined(separator: ", "))"
         } else if names.isEmpty {
             text = "Waiting for someone to connect"
         } else {
             text = "Connected: \(names.joined(separator: ", "))"
         }
-        let status = Status(text: text, controller: controllerName)
+        let status = Status(text: text, controller: controllerName, viewers: viewers)
         DispatchQueue.main.async { self.onStatus(status) }
     }
 

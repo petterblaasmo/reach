@@ -60,6 +60,17 @@ the same one. It's case-sensitive.
 Reach on the shared Mac needs Accessibility. Its menu says so when it's missing.
 Allow it, then quit and reopen Reach there.
 
+## I can't see the shared Mac's screen
+
+**Show Shared Mac's Screen** is greyed out until the shared Mac allows it. There, tick
+**Let Others See This Screen** in Reach's menu, allow Reach under Privacy & Security →
+Screen Recording, then quit and reopen Reach. Both Macs need a version that has this.
+
+If it used to work, macOS may be asking on the shared Mac whether Reach can go on
+recording the screen, which it does about once a month. Someone has to answer there.
+
+A locked shared Mac can't show its screen. Use macOS's own Screen Sharing to unlock it.
+
 ## Shortcuts like ⌘-Tab act on my Mac instead
 
 Reach forwards the common system shortcuts: app and window switching, Mission
@@ -79,7 +90,8 @@ and typing work across versions.
 
 ## It feels laggy
 
-Reach adds well under a millisecond, so lag comes from the network. Wi-Fi is usually
+Reach adds well under a millisecond to your input, and 10–20 ms to the screen view, so
+lag comes from the network. Wi-Fi is usually
 fine but spikes when it's busy. Ethernet, or a Thunderbolt cable between the Macs
 (it shows up as Thunderbolt Bridge), takes it away.
 
