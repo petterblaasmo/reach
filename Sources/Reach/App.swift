@@ -30,6 +30,13 @@ struct Settings {
         get { defaults.object(forKey: "automaticUpdates") as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: "automaticUpdates") }
     }
+
+    /// Off until someone at the shared Mac turns it on: the shared key alone was never
+    /// enough to see the screen.
+    var showsScreen: Bool {
+        get { defaults.bool(forKey: "showsScreen") }
+        nonmutating set { defaults.set(newValue, forKey: "showsScreen") }
+    }
 }
 
 @main
@@ -49,6 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let computerName = Host.current().localizedName ?? "Shared Mac"
     private var sender: Sender?
     private var receiver: Receiver?
+    private var viewer: Viewer?
+    private var screenAvailable = false
     private var statusText = ""
     private var discovered: [String] = []
     private var activity: NSObjectProtocol?
@@ -59,7 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         feed: ProcessInfo.processInfo.environment["REACH_UPDATE_FEED"].flatMap(URL.init(string:)) ?? Updater.feed
     )
     private var updateTimer: Timer?
-    /// Someone is in control through this Mac, so it's the wrong moment to reopen.
+    /// Someone is in control through this Mac or watching its screen, so it's the wrong
+    /// moment to reopen.
     private var busy = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -89,6 +99,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         receiver?.stop()
         sender = nil
         receiver = nil
+        viewer?.close()
+        screenAvailable = false
         discovered = []
         busy = false
 
@@ -113,10 +125,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let look: Look = status.blocked != nil ? .warning : status.active ? .inControl : .waiting
                     self.show(status.text, look, dimmed: !status.connected)
                     if let blocked = status.blocked { self.explain(blocked) }
+                    self.viewer?.inControl = status.active
                     self.busy = status.active
                     self.installWhenIdle()
                 },
-                onDiscovered: { [weak self] names in self?.discoveredChanged(names) }
+                onDiscovered: { [weak self] names in self?.discoveredChanged(names) },
+                onScreen: { [weak self] available in
+                    self?.screenAvailable = available
+                    if available { self?.viewer?.screenAvailable() }
+                }
             )
             self.sender = sender
             sender.start()
@@ -129,14 +146,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         case .receiver:
             if !CGPreflightPostEventAccess() { CGRequestPostEventAccess() }
-            let receiver = Receiver(masterKey: key, name: computerName) { [weak self] status in
+            let receiver = Receiver(masterKey: key, name: computerName, showsScreen: canShowScreen) { [weak self] status in
                 guard let self else { return }
-                let text = CGPreflightPostEventAccess()
-                    ? status.text
-                    : "Allow Reach under Accessibility in Privacy & Security, then quit and reopen it"
+                let text = !CGPreflightPostEventAccess()
+                    ? "Allow Reach under Accessibility in Privacy & Security, then quit and reopen it"
+                    : self.settings.showsScreen && !ScreenFeed.isAllowed
+                    ? "Allow Reach under Screen Recording in Privacy & Security, then quit and reopen it"
+                    : status.text
+                let viewers = status.viewers.isEmpty ? nil : "Watched by \(status.viewers.joined(separator: ", "))"
+                let title = [status.controller, viewers].compactMap { $0 }.joined(separator: " · ")
                 self.show(text, status.controller == nil ? .waiting : .inControl,
-                          dimmed: status.controller == nil, title: status.controller)
-                self.busy = status.controller != nil
+                          dimmed: title.isEmpty, title: title.isEmpty ? nil : title)
+                self.busy = !title.isEmpty
                 self.installWhenIdle()
             }
             self.receiver = receiver
@@ -154,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func connect(to target: Target) {
+        if target != settings.target { viewer?.close() }
         settings.target = target
         sender?.connect(to: target)
     }
@@ -207,6 +229,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 menu.addItem(entry)
             }
             menu.addItem(item("Connect to address…", #selector(enterAddress)))
+            menu.addItem(.separator())
+            let screen = item("Show Shared Mac's Screen", screenAvailable || viewer != nil ? #selector(showScreen) : nil)
+            if screen.action == nil {
+                screen.toolTip = "On the shared Mac, turn on Let Others See This Screen in Reach's menu. Both Macs need a version that has it"
+            }
+            menu.addItem(screen)
+        }
+        if settings.role == .receiver {
+            menu.addItem(.separator())
+            menu.addItem(item("Let Others See This Screen", #selector(toggleShowsScreen), on: settings.showsScreen))
         }
 
         menu.addItem(.separator())
@@ -273,8 +305,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startRole()
     }
 
+    // MARK: Screen
+
+    private var canShowScreen: Bool { settings.showsScreen && ScreenFeed.isAllowed }
+
+    @objc private func toggleShowsScreen() {
+        settings.showsScreen = !settings.showsScreen
+        // macOS asks the first time only, and applies a yes when the app reopens.
+        if settings.showsScreen, !ScreenFeed.isAllowed { CGRequestScreenCaptureAccess() }
+        receiver?.setShowsScreen(canShowScreen)
+    }
+
+    @objc private func showScreen() {
+        if viewer == nil {
+            guard let target = settings.target, let passphrase = settings.passphrase else { return }
+            let viewer = Viewer(target: target, masterKey: Keys.master(passphrase: passphrase), name: personName) { [weak self] in
+                self?.viewer = nil
+                NSApp.setActivationPolicy(.accessory)
+                self?.installWhenIdle()
+            }
+            self.viewer = viewer
+            viewer.start()
+            // A window like any other: in the Dock and under ⌘-Tab while it's open.
+            NSApp.mainMenu = NSApp.mainMenu ?? windowMenu()
+            NSApp.setActivationPolicy(.regular)
+        }
+        activate()
+        viewer?.window.makeKeyAndOrderFront(nil)
+    }
+
+    private func windowMenu() -> NSMenu {
+        let app = NSMenu()
+        app.addItem(withTitle: "Quit Reach", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        let fullScreen = window.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fullScreen.keyEquivalentModifierMask = [.control, .command]
+        let main = NSMenu()
+        for menu in [app, window] { main.addItem(withTitle: menu.title, action: nil, keyEquivalent: "").submenu = menu }
+        return main
+    }
+
     @objc private func openPrivacy() {
-        let pane = settings.role == .sender ? "Privacy_ListenEvent" : "Privacy_Accessibility"
+        let pane = settings.role == .sender ? "Privacy_ListenEvent"
+            : settings.showsScreen && !ScreenFeed.isAllowed && CGPreflightPostEventAccess() ? "Privacy_ScreenCapture"
+            : "Privacy_Accessibility"
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
             NSWorkspace.shared.open(url)
         }
@@ -328,7 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// in control and no dialog is open.
     private func installWhenIdle() {
         guard let updater, updater.staged != nil, settings.updatesAutomatically,
-              !busy, NSApp.modalWindow == nil else { return }
+              !busy, viewer == nil, NSApp.modalWindow == nil else { return }
         // Fails when Reach sits somewhere it can't write to. Check for Updates… says so.
         guard (try? updater.install()) != nil else { return }
         relaunch()

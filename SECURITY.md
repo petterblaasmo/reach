@@ -15,6 +15,9 @@ on GitHub, which reaches the maintainer privately.
   authenticated with ChaCha20-Poly1305.
 - **Someone on the same network typing on the shared Mac.** A peer has to seal a
   valid frame with keys derived from the shared key. One that can't is dropped.
+- **Being watched without knowing.** The shared Mac shows its screen only after someone
+  ticks **Let Others See This Screen** there. Its menu bar names everyone who is
+  watching, and unticking it cuts them off at once.
 - **Replayed traffic.** Session keys are derived from a fresh random challenge for
   every connection, and frames within a connection carry a sequence number that must
   increase.
@@ -26,23 +29,23 @@ on GitHub, which reaches the maintainer privately.
 ## What it doesn't protect against
 
 - **Anyone who has the shared key.** The key is the only credential. Whoever has it
-  and can reach the shared Mac on the network can type on it, and there are no
-  per-person keys to revoke. If the key gets out, change it on every Mac.
+  and can reach the shared Mac on the network can type on it, and see its screen if
+  that's turned on. There are no per-person keys to revoke. If the key gets out, change it on every Mac.
 - **A key that leaks later.** There is no forward secrecy. Someone who recorded your
-  traffic and learns the key afterwards can decrypt those recordings, keystrokes
-  included.
+  traffic and learns the key afterwards can decrypt those recordings, keystrokes and
+  the screen included.
 - **Someone with access to your user account.** The shared key is stored unencrypted
   in Reach's preferences (`~/Library/Preferences/local.reach.plist`), not in the
   Keychain. Any app running as you can read it.
 - **The shared Mac itself.** Whoever is in control can do anything its logged-in user
-  can.
+  can, which includes turning on **Let Others See This Screen**.
 - **Knowing that Reach is there.** The shared Mac advertises its computer name over
   Bonjour, and the port is open to the local network.
 
 ## Good to know
 
 - Reach is meant for a network you trust, such as an office or home network. Don't
-  forward its port to the internet.
+  forward its port to the internet. To reach it from elsewhere, use a VPN.
 - While in control, Reach switches off system shortcuts on your own Mac with a
   private macOS call, and restores them afterwards. See
   [How it works](docs/how-it-works.md#system-shortcuts).

@@ -92,6 +92,7 @@ final class Sender {
     private let name: String
     private let onStatus: (Status) -> Void
     private let onDiscovered: ([String]) -> Void
+    private let onScreen: (Bool) -> Void
     private let queue = DispatchQueue(label: "reach.sender", qos: .userInteractive)
 
     // Shared between the tap thread and the network queue; guarded by `lock`.
@@ -122,11 +123,13 @@ final class Sender {
 
     init(masterKey: SymmetricKey, name: String,
          onStatus: @escaping (Status) -> Void,
-         onDiscovered: @escaping ([String]) -> Void) {
+         onDiscovered: @escaping ([String]) -> Void,
+         onScreen: @escaping (_ available: Bool) -> Void) {
         self.masterKey = masterKey
         self.name = name
         self.onStatus = onStatus
         self.onDiscovered = onDiscovered
+        self.onScreen = onScreen
     }
 
     func start() {
@@ -203,7 +206,7 @@ final class Sender {
                 self.lock.lock()
                 self.link = link
                 self.cipher = session
-                self.sendLocked(.hello(name: self.name, pastes: true))
+                self.sendLocked(.hello(name: self.name, pastes: true, views: true))
                 self.lock.unlock()
                 self.helloSentAt = Date()
                 self.report("Connected to \(target.label). Double-tap right ⌘ to take control")
@@ -219,6 +222,8 @@ final class Sender {
                 self.lock.lock()
                 self.canPaste = true
                 self.lock.unlock()
+            case .screen(let available):
+                DispatchQueue.main.async { self.onScreen(available) }
             case nil:
                 link.cancel()
             default:
@@ -229,6 +234,7 @@ final class Sender {
             guard let self, gen == self.generation else { return }
             let wasActive = self.disconnectLocked()
             if wasActive { Self.releaseCursor() }
+            DispatchQueue.main.async { self.onScreen(false) }
             // The receiver hangs up right after our hello when the keys differ.
             if let sent = self.helloSentAt, Date().timeIntervalSince(sent) < 1 {
                 self.report("\(target.label) rejected the shared key. Check it on both Macs")
